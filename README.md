@@ -116,11 +116,24 @@ Contributions welcome! Areas for improvement:
 - macOS support
 - User-configurable settings in UI
 
-See [Technical Design](Docs/Technical-Design.md) for contribution guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [Technical Design](Docs/Technical-Design.md) for contribution guidelines.
 
 ## License
 
-MIT License - see [LICENSE](LICENSE)
+**[PolyForm Noncommercial License 1.0.0](LICENSE)**: source-available and free for non-commercial use.
+
+| ✅ Allowed (free) | ❌ Not allowed |
+|---|---|
+| Personal use, hobby projects, private music making | Selling the plugin or any modified version |
+| Study, education, teaching, research | Including it in a paid product, bundle, or service |
+| Forking, modifying, and sharing non-commercial versions | Any other commercial use |
+| Use by schools, charities, and public research organizations | |
+
+For a commercial license, [open an issue](https://github.com/LongKelvin/midi-chord-detector-plugin/issues) to get in touch.
+
+> **Note:** Versions up to and including **v3.1.0** were released under the MIT License, and those releases keep that license. The PolyForm Noncommercial License applies from the commit that introduced it onward.
+
+Third-party components (JUCE, VST3 SDK, Bravura font) have their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Credits
 

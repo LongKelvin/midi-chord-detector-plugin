@@ -137,7 +137,7 @@ midi-chord-detector-plugin/
 ├── build.ps1                   # Windows build script
 ├── build.bat                   # Windows build script (cmd)
 ├── README.md                   # Project overview
-├── LICENSE                     # MIT license
+├── LICENSE                     # PolyForm Noncommercial 1.0.0
 ├── Docs/
 │   ├── Algorithm-Explanation.md         # How the algorithm works
 │   ├── Algorithm-Implementation.md      # Implementation details
