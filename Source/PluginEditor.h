@@ -62,6 +62,7 @@ private:
     juce::TooltipWindow tooltipWindow_ { this, 600 };
 
     juce::TextButton sourcesButton_ { "Sources" }, soundButton_ { "Sound" }, viewButton_ { "View" };
+    juce::HyperlinkButton websiteLink_;
 
     Drawer drawer_ = Drawer::None;
     bool showStaff_ = true, showKeyboard_ = true, showHistory_ = true, showDetails_ = false;

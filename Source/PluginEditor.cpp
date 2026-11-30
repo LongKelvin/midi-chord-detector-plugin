@@ -37,6 +37,13 @@ MidiChordDetectorAudioProcessorEditor::MidiChordDetectorAudioProcessorEditor (Mi
 
     updateHeaderButtons();
 
+    websiteLink_.setButtonText (MidiChordDetector::Version::COMPANY_NAME);
+    websiteLink_.setURL (juce::URL (MidiChordDetector::Version::WEBSITE));
+    websiteLink_.setFont (Theme::sans (11.5f), false, juce::Justification::centredLeft);
+    websiteLink_.setColour (juce::HyperlinkButton::textColourId, Theme::muted);
+    websiteLink_.setTooltip (MidiChordDetector::Version::WEBSITE);
+    addAndMakeVisible (websiteLink_);
+
     setResizable (true, true);
     setResizeLimits (1000, 600, 2560, 1440);
     setSize (1280, 780);
@@ -109,8 +116,7 @@ void MidiChordDetectorAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("Chord Detector", title.withTrimmedTop (16).withHeight (30), juce::Justification::centredLeft);
     g.setColour (Theme::faint);
     g.setFont (Theme::sans (11.5f));
-    g.drawText (juce::String ("v") + MidiChordDetector::Version::VERSION_STRING + "  " + juce::String::fromUTF8 ("\xc2\xb7")
-                    + "  " + MidiChordDetector::Version::AUTHOR_NAME,
+    g.drawText (juce::String ("v") + MidiChordDetector::Version::VERSION_STRING + "  " + juce::String::fromUTF8 ("\xc2\xb7"),
                 title.withTrimmedTop (48).withHeight (18), juce::Justification::centredLeft);
 }
 
@@ -120,6 +126,7 @@ void MidiChordDetectorAudioProcessorEditor::resized()
     help_.setBounds (bounds);
 
     // Header
+    websiteLink_.setBounds (kPad + 4 + 46, 48, 110, 18);   // after "v3.2.0  ·"
     auto header = bounds.removeFromTop (kHeaderH).reduced (kPad, 12);
     header.removeFromLeft (214);
     const bool wide = getWidth() >= 1200;

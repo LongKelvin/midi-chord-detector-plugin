@@ -26,6 +26,8 @@ namespace MidiChordDetector
 
         // Author credentials
         constexpr const char* AUTHOR_NAME = "Long Kelvin";
+        constexpr const char* COMPANY_NAME = "K-Instruments";
+        constexpr const char* WEBSITE = "https://k-instruments.cloud/midi-chord-detector/";
         
         // Individual version components for programmatic version checks
         constexpr int MAJOR = 3;

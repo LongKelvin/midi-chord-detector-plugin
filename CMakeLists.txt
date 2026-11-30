@@ -99,7 +99,8 @@ juce_add_binary_data(BinaryData
 # VST3 Plugin Target
 #===============================================================================
 juce_add_plugin(MidiChordDetector
-    COMPANY_NAME "MusicProgrammings"
+    COMPANY_NAME "K-Instruments"
+    COMPANY_WEBSITE "https://k-instruments.cloud/midi-chord-detector/"
     PLUGIN_MANUFACTURER_CODE Mprg
     PLUGIN_CODE Mcdt
     FORMATS VST3 Standalone
@@ -222,7 +223,8 @@ endif()
 # Standalone Application Target (for testing/debugging)
 #===============================================================================
 juce_add_gui_app(MidiChordDetectorStandalone
-    COMPANY_NAME "MusicProgrammings"
+    COMPANY_NAME "K-Instruments"
+    COMPANY_WEBSITE "https://k-instruments.cloud/midi-chord-detector/"
     PRODUCT_NAME "MIDI Chord Detector Standalone"
     VERSION "${PROJECT_VERSION}"
 )
