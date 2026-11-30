@@ -1,47 +1,80 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "midi/juce/JuceMidiConversion.h"
+#include "midi/juce/MidiFileLoader.h"
+
+namespace {
+
+constexpr int kEventCapacity = 4096;
+
+// State tree identifiers (non-parameter state)
+const juce::Identifier kStateMidiFile     { "midiFile" };
+const juce::Identifier kStateFileTrack    { "fileTrack" };
+const juce::Identifier kStateFileLoop     { "fileLoop" };
+const juce::Identifier kStateFileSync     { "fileSync" };
+const juce::Identifier kStateForwardMidi  { "forwardMidi" };
+const juce::Identifier kStateDevice       { "midiDevice" };
+
+} // namespace
 
 //==============================================================================
 MidiChordDetectorAudioProcessor::MidiChordDetectorAudioProcessor()
-     : AudioProcessor (BusesProperties()
-                       // VST3 Instrument requires audio output bus (outputs silence)
-                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
-                       )
-    , chordDetector_(ChordDetection::SlashChordMode::Auto)
-    , sampleRate_(44100.0)
-    , passMidiThrough_(true)
-    , chordBufferIndex_(0)
-    , activeNotesBufferIndex_(0)
+    : AudioProcessor (BusesProperties()
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      parameters_ (*this, nullptr, "MidiChordDetector", createParameterLayout()),
+      events_ (kEventCapacity),
+      analyzer_ (ChordDetection::SlashChordMode::Auto)
 {
-    // Initialize chord buffers with nullptr (empty state)
-    chordBuffer_[0] = nullptr;
-    chordBuffer_[1] = nullptr;
-    
-    // Initialize active notes buffers
-    activeNotesBuffer_[0] = std::vector<int>();
-    activeNotesBuffer_[1] = std::vector<int>();
-    
-    sustainPedalDown_ = false;
-    sustainedNotes_.reset();
-    
-    currentChordPtr_.store(nullptr, std::memory_order_release);
-    newChordAvailable_.store(false, std::memory_order_release);
-    midiActivityFlag_.store(false, std::memory_order_release);
-    
-    // Configure detector with defaults
-    chordDetector_.setMinimumNotes(2);
-    chordDetector_.setSlashChordMode(ChordDetection::SlashChordMode::Auto);
+    soundOnParam_      = parameters_.getRawParameterValue (kParamSoundOn);
+    soundParam_        = parameters_.getRawParameterValue (kParamSound);
+    volumeParam_       = parameters_.getRawParameterValue (kParamVolume);
+    reverbParam_       = parameters_.getRawParameterValue (kParamReverb);
+    detectSourceParam_ = parameters_.getRawParameterValue (kParamDetectSource);
+    midiChannelParam_  = parameters_.getRawParameterValue (kParamMidiChannel);
+
+    analyzer_.setMinimumNotes (2);
+
+    // Message-thread housekeeping: delete retired MIDI sequences, apply restored state.
+    startTimerHz (4);
 }
 
 MidiChordDetectorAudioProcessor::~MidiChordDetectorAudioProcessor()
 {
+    stopTimer();
+    deviceInput_.close();
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout MidiChordDetectorAudioProcessor::createParameterLayout()
+{
+    juce::StringArray sounds;
+    for (int i = 0; i < Sound::SoundEngine::getNumSounds(); ++i)
+        sounds.add (Sound::SoundEngine::getSoundName (i));
+
+    juce::StringArray channels { "Omni" };
+    for (int ch = 1; ch <= 16; ++ch)
+        channels.add (juce::String (ch));
+
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout layout;
+
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { kParamSoundOn, 1 }, "Built-in Sound", false));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { kParamSound, 1 }, "Sound", sounds,
+                                                        Sound::SoundEngine::getDefaultSound()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { kParamVolume, 1 }, "Volume",
+                                                       NormalisableRange<float> (-48.0f, 6.0f, 0.1f), 0.0f,
+                                                       AudioParameterFloatAttributes().withLabel ("dB")));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { kParamReverb, 1 }, "Reverb",
+                                                       NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.25f));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { kParamDetectSource, 1 }, "Detect Source",
+                                                        StringArray { "Host / DAW", "MIDI File", "MIDI Device", "All Sources" },
+                                                        DetectAll));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { kParamMidiChannel, 1 }, "Detect Channel",
+                                                        channels, 0));
+    return layout;
 }
 
 //==============================================================================
-const juce::String MidiChordDetectorAudioProcessor::getName() const
-{
-    return JucePlugin_Name;
-}
+const juce::String MidiChordDetectorAudioProcessor::getName() const { return JucePlugin_Name; }
 
 bool MidiChordDetectorAudioProcessor::acceptsMidi() const
 {
@@ -72,224 +105,296 @@ bool MidiChordDetectorAudioProcessor::isMidiEffect() const
 
 double MidiChordDetectorAudioProcessor::getTailLengthSeconds() const
 {
-    return 0.0;
+    return soundOnParam_->load() >= 0.5f ? 3.0 : 0.0;
 }
 
-int MidiChordDetectorAudioProcessor::getNumPrograms()
-{
-    return 1;
-}
+//==============================================================================
+int MidiChordDetectorAudioProcessor::getNumPrograms() { return Sound::SoundEngine::getNumSounds(); }
 
 int MidiChordDetectorAudioProcessor::getCurrentProgram()
 {
-    return 0;
+    return juce::jlimit (0, getNumPrograms() - 1, juce::roundToInt (soundParam_->load()));
 }
 
 void MidiChordDetectorAudioProcessor::setCurrentProgram (int index)
 {
-    juce::ignoreUnused(index);
+    if (auto* p = parameters_.getParameter (kParamSound))
+        p->setValueNotifyingHost (p->convertTo0to1 (static_cast<float> (juce::jlimit (0, getNumPrograms() - 1, index))));
 }
 
 const juce::String MidiChordDetectorAudioProcessor::getProgramName (int index)
 {
-    juce::ignoreUnused(index);
-    return {};
+    return Sound::SoundEngine::getSoundName (juce::jlimit (0, getNumPrograms() - 1, index));
 }
 
 void MidiChordDetectorAudioProcessor::changeProgramName (int index, const juce::String& newName)
 {
-    juce::ignoreUnused(index, newName);
+    juce::ignoreUnused (index, newName);
 }
 
 //==============================================================================
 void MidiChordDetectorAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    juce::ignoreUnused(samplesPerBlock);
-    
-    sampleRate_ = sampleRate;
-    
-    // Reset detector state
-    chordDetector_.clearNotes();
+    const int maxBlock = juce::jmax (1, samplesPerBlock);
+
+    events_.reserve (kEventCapacity);
+    scratch_.setSize (1, maxBlock, false, true, false);
+    soundEngine_.prepare (sampleRate, maxBlock);
+    filePlayer_.prepare (sampleRate);
+
+    noteTracker_.reset();
+    notePublisher_.publish (noteTracker_.getSoundingNotes());
 }
 
 void MidiChordDetectorAudioProcessor::releaseResources()
 {
-    // Clear state when playback stops
-    chordDetector_.clearNotes();
+    soundEngine_.reset();
+    noteTracker_.reset();
+    notePublisher_.publish (noteTracker_.getSoundingNotes());
 }
 
 bool MidiChordDetectorAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    // VST3 Instrument: Accept mono or stereo output (we output silence anyway)
     const auto& mainOutput = layouts.getMainOutputChannelSet();
     return mainOutput == juce::AudioChannelSet::mono()
         || mainOutput == juce::AudioChannelSet::stereo();
 }
 
+Midi::MidiFilter MidiChordDetectorAudioProcessor::currentFilter() const noexcept
+{
+    Midi::MidiFilter f;
+    switch (juce::roundToInt (detectSourceParam_->load()))
+    {
+        case DetectHost:   f.sourceMask = Midi::MidiFilter::kHost;   break;
+        case DetectFile:   f.sourceMask = Midi::MidiFilter::kFile;   break;
+        case DetectDevice: f.sourceMask = Midi::MidiFilter::kDevice; break;
+        default:           f.sourceMask = Midi::MidiFilter::kAll;    break;
+    }
+    f.channel = juce::jlimit (0, 16, juce::roundToInt (midiChannelParam_->load()));
+    return f;
+}
+
+Midi::MidiFilePlayer::HostPosition MidiChordDetectorAudioProcessor::readHostPosition() const
+{
+    Midi::MidiFilePlayer::HostPosition hp;
+    if (auto* ph = getPlayHead())
+    {
+        if (const auto pos = ph->getPosition())
+        {
+            const auto ppq = pos->getPpqPosition();
+            const auto bpm = pos->getBpm();
+            if (ppq.hasValue() && bpm.hasValue())
+            {
+                hp.valid = true;
+                hp.playing = pos->getIsPlaying();
+                hp.ppq = *ppq;
+                hp.bpm = *bpm;
+            }
+        }
+    }
+    return hp;
+}
+
 void MidiChordDetectorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
-                                                     juce::MidiBuffer& midiMessages)
+                                                    juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
-    
-    // Clear audio buffers (we don't process audio, only MIDI)
-    buffer.clear();
-    
-    // Copy incoming MIDI to preserve for output (explicit pass-through for host compatibility)
-    juce::MidiBuffer processedMidi;
-    
-    // Track if chord changed this block
-    bool chordMayHaveChanged = false;
-    
-    // Process incoming MIDI messages
+    const int numSamples = buffer.getNumSamples();
+    if (numSamples <= 0)
+        return;
+
+    // ------------------------------------------------------------------ 1. gather events
+    events_.clear();
+
     for (const auto metadata : midiMessages)
     {
-        const juce::MidiMessage& message = metadata.getMessage();
-        const int samplePosition = metadata.samplePosition;
-        
-        // Signal MIDI activity to UI
-        midiActivityFlag_.store(true, std::memory_order_release);
-        
-        // Analyze the MIDI message for chord detection
-        processMidiMessage(message);
-        
-        if (message.isNoteOn() || message.isNoteOff() || 
-            message.isController())
-        {
-            chordMayHaveChanged = true;
-        }
-        
-        // Add message to output buffer (explicit pass-through)
-        processedMidi.addEvent(message, samplePosition);
+        Midi::MidiEvent e;
+        if (Midi::toMidiEvent (metadata, Midi::Source::Host, e))
+            events_.add (e);
     }
-    
-    // Publish chord result if notes changed
-    if (chordMayHaveChanged)
+
+    Midi::MidiEvent deviceEvent;
+    while (deviceQueue_.pop (deviceEvent))
     {
-        auto chord = chordDetector_.getCurrentChord();
-        publishChordResult(chord);
+        deviceEvent.sampleOffset = 0;
+        events_.add (deviceEvent);
     }
-    
-    // Swap the processed MIDI buffer to output
-    midiMessages.swapWith(processedMidi);
+
+    filePlayer_.process (numSamples, readHostPosition(), events_);
+    events_.sortStable();
+
+    if (! events_.empty())
+        midiActivity_.store (true, std::memory_order_release);
+
+    // ------------------------------------------------------------------ 2. chord detection input
+    // The tracker follows every (source, channel); the detection filter is applied
+    // when publishing, so changing it is instant even for notes already sounding.
+    for (const auto& e : events_)
+        noteTracker_.handleEvent (e);
+
+    const auto filter = currentFilter();
+    if (noteTracker_.consumeChanged() || filter != activeFilter_)
+    {
+        activeFilter_ = filter;
+        notePublisher_.publish (noteTracker_.getSoundingNotes (activeFilter_));
+    }
+
+    // ------------------------------------------------------------------ 3. built-in instrument
+    soundEngine_.setEnabled (soundOnParam_->load() >= 0.5f);
+    soundEngine_.setSound (juce::roundToInt (soundParam_->load()));
+    soundEngine_.setVolumeDb (volumeParam_->load());
+    soundEngine_.setReverbMix (reverbParam_->load());
+
+    const int numChannels = buffer.getNumChannels();
+    if (numChannels == 0 || numSamples > scratch_.getNumSamples())
+    {
+        buffer.clear();   // host exceeded the announced block size: stay silent rather than overrun
+    }
+    else
+    {
+        float* left  = buffer.getWritePointer (0);
+        float* right = numChannels > 1 ? buffer.getWritePointer (1) : scratch_.getWritePointer (0);
+        soundEngine_.process (events_.data(), events_.size(), left, right, numSamples);
+
+        if (numChannels == 1)
+            for (int i = 0; i < numSamples; ++i)
+                left[i] = 0.5f * (left[i] + right[i]);
+
+        for (int ch = 2; ch < numChannels; ++ch)
+            buffer.clear (ch, 0, numSamples);
+    }
+
+    // ------------------------------------------------------------------ 4. MIDI out
+    // Host MIDI passes through untouched; file/device events are appended if enabled.
+    if (forwardInternalMidi_.load (std::memory_order_relaxed))
+        for (const auto& e : events_)
+            if (e.source != Midi::Source::Host)
+                Midi::addToMidiBuffer (midiMessages, e);
 }
 
-void MidiChordDetectorAudioProcessor::processMidiMessage(const juce::MidiMessage& message)
+//==============================================================================
+// Chord analysis (message thread)
+
+void MidiChordDetectorAudioProcessor::refreshAnalysis()
 {
-    if (message.isController() && message.getControllerNumber() == 64)
-    {
-        const bool pedalNowDown = (message.getControllerValue() >= 64);
+    const uint32_t version = notePublisher_.version();
+    if (version == analyzedVersion_)
+        return;
 
-        if (!pedalNowDown && sustainPedalDown_)
-        {
-            // Release: flush all sustained notes
-            for (int i = 0; i < 128; ++i)
-            {
-                if (sustainedNotes_.test(static_cast<size_t>(i)))
-                {
-                    chordDetector_.removeNote(i);
-                }
-            }
-            sustainedNotes_.reset();
-        }
-
-        sustainPedalDown_ = pedalNowDown;
-    }
-    else if (message.isNoteOn())
-    {
-        sustainedNotes_.reset(static_cast<size_t>(message.getNoteNumber()));
-        chordDetector_.addNote(message.getNoteNumber());
-    }
-    else if (message.isNoteOff())
-    {
-        if (sustainPedalDown_)
-        {
-            sustainedNotes_.set(static_cast<size_t>(message.getNoteNumber()));
-        }
-        else
-        {
-            chordDetector_.removeNote(message.getNoteNumber());
-        }
-    }
-    else if (message.isController())
-    {
-        // All notes off (CC 123)
-        if (message.getControllerNumber() == 123)
-        {
-            sustainedNotes_.reset();
-            sustainPedalDown_ = false;
-            chordDetector_.clearNotes();
-        }
-    }
-    else if (message.isAllNotesOff() || message.isAllSoundOff())
-    {
-        sustainedNotes_.reset();
-        sustainPedalDown_ = false;
-        chordDetector_.clearNotes();
-    }
+    analyzedVersion_ = version;
+    if (analyzer_.update (notePublisher_.read().toBitset()))
+        newChord_ = true;
 }
 
-void MidiChordDetectorAudioProcessor::publishChordResult(const std::shared_ptr<ChordDetection::ChordCandidate>& chord)
+std::shared_ptr<ChordDetection::ChordCandidate> MidiChordDetectorAudioProcessor::getCurrentChord()
 {
-    // Double-buffer technique for lock-free communication.
-    // Compute the write index from the current read index atomically so the UI
-    // thread never sees a torn value.
-    int readIndex  = chordBufferIndex_.load(std::memory_order_acquire);
-    int writeIndex = 1 - readIndex;
-    chordBuffer_[writeIndex] = chord;
-
-    // Publish the raw pointer atomically so the UI can validate liveness.
-    currentChordPtr_.store(chordBuffer_[writeIndex].get(), std::memory_order_release);
-
-    // Flip the buffer index last — this is the commit point seen by UI.
-    chordBufferIndex_.store(writeIndex, std::memory_order_release);
-
-    // Swap active notes buffer in the same lock-free double-buffered way
-    int notesReadIndex = activeNotesBufferIndex_.load(std::memory_order_acquire);
-    int notesWriteIndex = 1 - notesReadIndex;
-    activeNotesBuffer_[notesWriteIndex] = chordDetector_.getCurrentNotes();
-    activeNotesBufferIndex_.store(notesWriteIndex, std::memory_order_release);
-
-    newChordAvailable_.store(true, std::memory_order_release);
+    refreshAnalysis();
+    return analyzer_.getChord();
 }
 
-std::shared_ptr<ChordDetection::ChordCandidate> MidiChordDetectorAudioProcessor::getCurrentChord() const
+bool MidiChordDetectorAudioProcessor::hasNewChord()
 {
-    // Acquire the current buffer index atomically before reading the shared_ptr.
-    int index = chordBufferIndex_.load(std::memory_order_acquire);
-    return chordBuffer_[index];
-}
-
-bool MidiChordDetectorAudioProcessor::hasNewChord() const
-{
-    return newChordAvailable_.exchange(false, std::memory_order_acq_rel);
+    refreshAnalysis();
+    return std::exchange (newChord_, false);
 }
 
 bool MidiChordDetectorAudioProcessor::hasMidiActivity() const
 {
-    return midiActivityFlag_.exchange(false, std::memory_order_acq_rel);
-}
-std::vector<int> MidiChordDetectorAudioProcessor::getCurrentNotes() const
-{
-    int index = activeNotesBufferIndex_.load(std::memory_order_acquire);
-    return activeNotesBuffer_[index];
-}
-void MidiChordDetectorAudioProcessor::setSlashChordMode(ChordDetection::SlashChordMode mode)
-{
-    chordDetector_.setSlashChordMode(mode);
-    publishChordResult(chordDetector_.getCurrentChord());
+    return midiActivity_.exchange (false, std::memory_order_acq_rel);
 }
 
-void MidiChordDetectorAudioProcessor::setMinimumNotes(int minNotes)
+std::vector<int> MidiChordDetectorAudioProcessor::getCurrentNotes()
 {
-    chordDetector_.setMinimumNotes(minNotes);
-    publishChordResult(chordDetector_.getCurrentChord());
+    refreshAnalysis();
+    return analyzer_.getNotes();
+}
+
+void MidiChordDetectorAudioProcessor::setSlashChordMode (ChordDetection::SlashChordMode mode)
+{
+    analyzer_.setSlashChordMode (mode);
+    newChord_ = true;
+}
+
+void MidiChordDetectorAudioProcessor::setMinimumNotes (int minNotes)
+{
+    analyzer_.setMinimumNotes (minNotes);
+    newChord_ = true;
 }
 
 //==============================================================================
-bool MidiChordDetectorAudioProcessor::hasEditor() const
+// MIDI file (message thread)
+
+bool MidiChordDetectorAudioProcessor::loadMidiFile (const juce::File& file, juce::String& error)
 {
+    auto result = Midi::MidiFileLoader::load (file);
+    if (! result.ok())
+    {
+        error = result.error;
+        return false;
+    }
+
+    auto info = std::make_unique<LoadedFileInfo>();
+    info->file = file;
+    info->name = file.getFileName();
+    info->lengthSeconds = result.sequence->lengthSeconds;
+    info->canSyncToHost = result.sequence->ticksPerQuarter > 0;
+    for (int t = 0; t < result.sequence->numTracks(); ++t)
+    {
+        info->trackNames.add (result.sequence->describeTrack (t));
+        info->trackHasNotes.push_back (result.sequence->trackInfo[static_cast<size_t> (t)].hasNotes());
+    }
+
+    filePlayer_.stop();
+    filePlayer_.setTrack (Midi::MidiSequence::kAllTracks);
+    filePlayer_.setSequence (std::move (result.sequence));
+    loadedFile_ = std::move (info);
     return true;
 }
+
+void MidiChordDetectorAudioProcessor::unloadMidiFile()
+{
+    filePlayer_.stop();
+    filePlayer_.setSequence (nullptr);
+    loadedFile_.reset();
+}
+
+//==============================================================================
+// MIDI device (message thread)
+
+bool MidiChordDetectorAudioProcessor::openMidiDevice (const juce::String& identifier, juce::String& error)
+{
+    return deviceInput_.open (identifier, error);
+}
+
+void MidiChordDetectorAudioProcessor::closeMidiDevice()
+{
+    deviceInput_.close();
+}
+
+//==============================================================================
+void MidiChordDetectorAudioProcessor::timerCallback()
+{
+    filePlayer_.collectGarbage();
+
+    if (restorePending_)
+    {
+        restorePending_ = false;
+        juce::String error;
+
+        if (pendingFileRestore_ != juce::File() && loadMidiFile (pendingFileRestore_, error))
+        {
+            const int numTracks = loadedFile_ != nullptr ? loadedFile_->trackNames.size() : 0;
+            if (pendingTrackRestore_ < numTracks)
+                filePlayer_.setTrack (pendingTrackRestore_);
+        }
+
+        if (pendingDeviceRestore_.isNotEmpty())
+            openMidiDevice (pendingDeviceRestore_, error);
+    }
+}
+
+//==============================================================================
+bool MidiChordDetectorAudioProcessor::hasEditor() const { return true; }
 
 juce::AudioProcessorEditor* MidiChordDetectorAudioProcessor::createEditor()
 {
@@ -299,23 +404,40 @@ juce::AudioProcessorEditor* MidiChordDetectorAudioProcessor::createEditor()
 //==============================================================================
 void MidiChordDetectorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    // Save plugin state (parameters, settings)
-    juce::ignoreUnused(destData);
-    
-    // TODO: Implement state saving if needed
-    // For now, plugin has no persistent state
+    auto state = parameters_.copyState();
+    state.setProperty (kStateMidiFile, loadedFile_ != nullptr ? loadedFile_->file.getFullPathName() : juce::String(), nullptr);
+    state.setProperty (kStateFileTrack, filePlayer_.getTrack(), nullptr);
+    state.setProperty (kStateFileLoop, filePlayer_.isLooping(), nullptr);
+    state.setProperty (kStateFileSync, filePlayer_.isSyncToHost(), nullptr);
+    state.setProperty (kStateForwardMidi, getForwardInternalMidi(), nullptr);
+    state.setProperty (kStateDevice, deviceInput_.getDeviceIdentifier(), nullptr);
+
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, destData);
 }
 
 void MidiChordDetectorAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    // Restore plugin state
-    juce::ignoreUnused(data, sizeInBytes);
-    
-    // TODO: Implement state restoration if needed
+    auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml == nullptr || ! xml->hasTagName (parameters_.state.getType()))
+        return;   // empty/legacy (v3.1 saved no state): keep defaults
+
+    auto state = juce::ValueTree::fromXml (*xml);
+    parameters_.replaceState (state);
+
+    filePlayer_.setLooping (state.getProperty (kStateFileLoop, false));
+    filePlayer_.setSyncToHost (state.getProperty (kStateFileSync, false));
+    setForwardInternalMidi (state.getProperty (kStateForwardMidi, true));
+
+    // File loading and device opening happen on the message thread (timer).
+    const juce::String path = state.getProperty (kStateMidiFile).toString();
+    pendingFileRestore_ = juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
+    pendingTrackRestore_ = state.getProperty (kStateFileTrack, Midi::MidiSequence::kAllTracks);
+    pendingDeviceRestore_ = state.getProperty (kStateDevice).toString();
+    restorePending_ = true;
 }
 
 //==============================================================================
-// This creates new instances of the plugin
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new MidiChordDetectorAudioProcessor();

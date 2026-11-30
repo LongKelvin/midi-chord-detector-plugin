@@ -1,38 +1,37 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
-#include "chord_detection/api/JuceChordDetector.h"
+#include "chord_detection/api/ChordAnalyzer.h"
+#include "midi/MidiEventBuffer.h"
+#include "midi/MidiFilePlayer.h"
+#include "midi/NoteStatePublisher.h"
+#include "midi/NoteStateTracker.h"
+#include "midi/juce/MidiDeviceInput.h"
+#include "sound_engine/SoundEngine.h"
 #include <atomic>
 #include <memory>
-#include <bitset>
 #include <vector>
 
 //==============================================================================
 /**
  * MidiChordDetectorAudioProcessor
- * 
- * VST3 MIDI Effect plugin processor using optimized pattern-based chord detection.
- * 
- * The new algorithm:
- * - Pattern-based detection with 100+ chord types
- * - Optimized scoring for accurate inversion detection
- * - Slash chord support with auto/always/never modes
- * - Voicing classification (close, open, drop-2, drop-3, rootless)
- * 
- * Responsibilities:
- * - Parse MIDI input from host
- * - Update note state (note on/off, sustain pedal)
- * - Trigger chord detection
- * - Store detected chord atomically for UI thread
- * - Pass MIDI through unchanged
- * 
- * Real-time safety:
- * - All processBlock code is real-time safe
- * - No allocations in audio thread
- * - Atomic pointer swap for UI communication
- * - No locks or mutexes
+ *
+ * VST3 Instrument that detects chords from MIDI and can optionally play it
+ * through a built-in instrument engine.
+ *
+ * Common MIDI pipeline (see Docs/MIDI-Sources-and-Instrument-Engine-Design.md):
+ *
+ *   host MIDI ─┐
+ *   device   ──┼─► MidiEventBuffer ─► [MidiFilter] ─► NoteStateTracker ─► NoteStatePublisher ══► ChordAnalyzer (UI thread)
+ *   MIDI file ─┘         ├─► SoundEngine ─► audio out
+ *                        └─► MIDI out (host pass-through + optional file/device events)
+ *
+ * Real-time safety: processBlock performs no allocation, locking or I/O.
+ * Chord detection (which allocates) runs on the message thread, driven by
+ * the editor's timer through getCurrentChord()/getCurrentNotes().
  */
-class MidiChordDetectorAudioProcessor : public juce::AudioProcessor
+class MidiChordDetectorAudioProcessor : public juce::AudioProcessor,
+                                        private juce::Timer
 {
 public:
     //==============================================================================
@@ -46,6 +45,7 @@ public:
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
 
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using juce::AudioProcessor::processBlock;
 
     //==============================================================================
     juce::AudioProcessorEditor* createEditor() override;
@@ -60,6 +60,7 @@ public:
     double getTailLengthSeconds() const override;
 
     //==============================================================================
+    // Programs map to the built-in instrument sounds.
     int getNumPrograms() override;
     int getCurrentProgram() override;
     void setCurrentProgram (int index) override;
@@ -69,71 +70,108 @@ public:
     //==============================================================================
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
-    
+
     //==============================================================================
-    // UI Thread Access
-    
-    /**
-     * Get the most recent detected chord (safe for UI thread)
-     * Returns the current ChordCandidate, may be nullptr if no chord detected
-     */
-    std::shared_ptr<ChordDetection::ChordCandidate> getCurrentChord() const;
-    
-    /**
-     * Check if a new chord has been detected since last check
-     */
-    bool hasNewChord() const;
-    
-    /**
-     * Check if MIDI activity was detected since last check
-     */
+    // Parameters
+    juce::AudioProcessorValueTreeState& getParameters() noexcept { return parameters_; }
+
+    static constexpr const char* kParamSoundOn      = "soundOn";
+    static constexpr const char* kParamSound        = "sound";
+    static constexpr const char* kParamVolume       = "volume";
+    static constexpr const char* kParamReverb       = "reverb";
+    static constexpr const char* kParamDetectSource = "detectSource";
+    static constexpr const char* kParamMidiChannel  = "midiChannel";
+
+    /** Choices of the detectSource parameter. */
+    enum DetectSource { DetectHost = 0, DetectFile, DetectDevice, DetectAll };
+
+    //==============================================================================
+    // Chord analysis — message thread only
+
+    /** Most recent chord (nullptr = none). Re-analyses if the notes changed. */
+    std::shared_ptr<ChordDetection::ChordCandidate> getCurrentChord();
+
+    /** True once after the analysed notes/chord changed. */
+    bool hasNewChord();
+
+    /** True if any MIDI arrived since the last call. */
     bool hasMidiActivity() const;
-    
-    /**
-     * Get currently held MIDI notes (for keyboard display)
-     */
-    std::vector<int> getCurrentNotes() const;
-    
-    /**
-     * Set slash chord mode
-     */
-    void setSlashChordMode(ChordDetection::SlashChordMode mode);
-    
-    /**
-     * Set minimum notes for detection
-     */
-    void setMinimumNotes(int minNotes);
+
+    /** Currently sounding (held or sustained) notes, ascending. */
+    std::vector<int> getCurrentNotes();
+
+    void setSlashChordMode (ChordDetection::SlashChordMode mode);
+    void setMinimumNotes (int minNotes);
+
+    //==============================================================================
+    // MIDI file — message thread only
+    struct LoadedFileInfo
+    {
+        juce::File file;
+        juce::String name;
+        double lengthSeconds = 0.0;
+        bool canSyncToHost = false;
+        juce::StringArray trackNames;   ///< describeTrack() for each track
+        std::vector<bool> trackHasNotes;
+    };
+
+    bool loadMidiFile (const juce::File& file, juce::String& error);
+    void unloadMidiFile();
+    const LoadedFileInfo* getLoadedFile() const noexcept { return loadedFile_.get(); }
+    Midi::MidiFilePlayer& getFilePlayer() noexcept { return filePlayer_; }
+
+    /** Forward file/device events to the plugin's MIDI output (default on). */
+    void setForwardInternalMidi (bool shouldForward) noexcept { forwardInternalMidi_.store (shouldForward); }
+    bool getForwardInternalMidi() const noexcept { return forwardInternalMidi_.load(); }
+
+    //==============================================================================
+    // Direct MIDI device input — message thread only
+    bool openMidiDevice (const juce::String& identifier, juce::String& error);
+    void closeMidiDevice();
+    juce::String getMidiDeviceIdentifier() const { return deviceInput_.getDeviceIdentifier(); }
 
 private:
     //==============================================================================
-    // Chord detector using new pattern-based algorithm
-    ChordDetection::JuceChordDetector chordDetector_;
-    
-    double sampleRate_;
-    
-    // Settings
-    bool passMidiThrough_;
-    
-    // Sustain pedal handling
-    bool sustainPedalDown_ = false;
-    std::bitset<128> sustainedNotes_;
-    
-    // Cross-thread communication (lock-free)
-    // Audio thread writes, UI thread reads
-    std::atomic<ChordDetection::ChordCandidate*> currentChordPtr_;
-    std::shared_ptr<ChordDetection::ChordCandidate> chordBuffer_[2];  // Double buffer
-    std::atomic<int> chordBufferIndex_;  // written by audio thread, read by UI thread
-    
-    std::vector<int> activeNotesBuffer_[2]; // Double buffer for active notes
-    std::atomic<int> activeNotesBufferIndex_;
-    
-    mutable std::atomic<bool> newChordAvailable_;  // mutable for hasNewChord() const
-    mutable std::atomic<bool> midiActivityFlag_;   // mutable for hasMidiActivity() const
-    
-    // Helper methods
-    void processMidiMessage(const juce::MidiMessage& message);
-    void publishChordResult(const std::shared_ptr<ChordDetection::ChordCandidate>& chord);
-    
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    void timerCallback() override;
+    void refreshAnalysis();
+    Midi::MidiFilter currentFilter() const noexcept;
+    Midi::MidiFilePlayer::HostPosition readHostPosition() const;
+
+    //==============================================================================
+    juce::AudioProcessorValueTreeState parameters_;
+    std::atomic<float>* soundOnParam_      = nullptr;
+    std::atomic<float>* soundParam_        = nullptr;
+    std::atomic<float>* volumeParam_       = nullptr;
+    std::atomic<float>* reverbParam_       = nullptr;
+    std::atomic<float>* detectSourceParam_ = nullptr;
+    std::atomic<float>* midiChannelParam_  = nullptr;
+
+    // ---- audio thread
+    Midi::MidiEventBuffer   events_;
+    Midi::NoteStateTracker  noteTracker_;
+    Midi::MidiFilter        activeFilter_;
+    Sound::SoundEngine      soundEngine_;
+    juce::AudioBuffer<float> scratch_;
+
+    // ---- cross-thread
+    Midi::NoteStatePublisher notePublisher_;
+    Midi::MidiFilePlayer     filePlayer_;
+    Midi::DeviceEventQueue   deviceQueue_;
+    mutable std::atomic<bool> midiActivity_ { false };   // exchanged by the const hasMidiActivity()
+    std::atomic<bool> forwardInternalMidi_ { true };
+
+    // ---- message thread
+    ChordDetection::ChordAnalyzer analyzer_;
+    uint32_t analyzedVersion_ = ~0u;
+    bool newChord_ = false;
+    std::unique_ptr<LoadedFileInfo> loadedFile_;
+    Midi::MidiDeviceInput deviceInput_ { deviceQueue_ };
+    juce::String pendingDeviceRestore_;
+    juce::File pendingFileRestore_;
+    int pendingTrackRestore_ = Midi::MidiSequence::kAllTracks;
+    bool restorePending_ = false;
+
     //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MidiChordDetectorAudioProcessor)
 };
