@@ -102,6 +102,20 @@ public:
     /** Currently sounding (held or sustained) notes, ascending. */
     std::vector<int> getCurrentNotes();
 
+    /** Number of MIDI events received from a source since load (wraps). Any thread. */
+    uint32_t getSourceEventCount (Midi::Source source) const noexcept
+    {
+        return sourceEventCount_[static_cast<size_t> (source)].load (std::memory_order_relaxed);
+    }
+
+    /** Number of processBlock calls since load (wraps). Any thread. */
+    uint32_t getProcessBlockCount() const noexcept { return processCount_.load (std::memory_order_relaxed); }
+
+    /** Name/colour of the host track this instance sits on (empty if the host doesn't tell). Message thread. */
+    juce::String getHostTrackName() const { const juce::SpinLock::ScopedLockType l (trackLock_); return trackName_; }
+    juce::Colour getHostTrackColour() const { const juce::SpinLock::ScopedLockType l (trackLock_); return trackColour_; }
+    void updateTrackProperties (const TrackProperties& properties) override;
+
     void setSlashChordMode (ChordDetection::SlashChordMode mode);
     void setMinimumNotes (int minNotes);
 
@@ -131,6 +145,7 @@ public:
     bool openMidiDevice (const juce::String& identifier, juce::String& error);
     void closeMidiDevice();
     juce::String getMidiDeviceIdentifier() const { return deviceInput_.getDeviceIdentifier(); }
+    juce::String getMidiDeviceName() const { return deviceInput_.getDeviceName(); }
 
     //==============================================================================
     // SoundFonts — message thread only
@@ -190,6 +205,8 @@ private:
     Midi::DeviceEventQueue   deviceQueue_;
     mutable std::atomic<bool> midiActivity_ { false };   // exchanged by the const hasMidiActivity()
     std::atomic<bool> forwardInternalMidi_ { true };
+    std::array<std::atomic<uint32_t>, Midi::kNumSources> sourceEventCount_ {};
+    std::atomic<uint32_t> processCount_ { 0 };
 
     // ---- message thread
     ChordDetection::ChordAnalyzer analyzer_;
@@ -205,6 +222,16 @@ private:
     juce::File pendingCustomSoundFontRestore_;
     int pendingTrackRestore_ = Midi::MidiSequence::kAllTracks;
     bool restorePending_ = false;
+    mutable juce::SpinLock trackLock_;
+    juce::String trackName_;
+    juce::Colour trackColour_;
+
+    // Optional diagnostics: set MCD_DIAG_LOG=<file> to log MIDI arrival per source
+    // and chord changes (message thread, 10 Hz) — used for DAW routing checks.
+    juce::File diagLog_;
+    std::array<uint32_t, Midi::kNumSources> diagLastCount_ {};
+    juce::String diagLastChord_;
+    void writeDiagnostics();
 
     //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MidiChordDetectorAudioProcessor)

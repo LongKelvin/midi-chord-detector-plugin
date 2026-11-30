@@ -38,6 +38,14 @@ MidiChordDetectorAudioProcessor::MidiChordDetectorAudioProcessor()
 
     analyzer_.setMinimumNotes (2);
 
+    const auto diagPath = juce::SystemStats::getEnvironmentVariable ("MCD_DIAG_LOG", {});
+    if (juce::File::isAbsolutePath (diagPath))
+    {
+        diagLog_ = juce::File (diagPath);
+        diagLog_.appendText ("---- instance created, wrapper=" + juce::String (getWrapperTypeDescription (wrapperType))
+                             + " host=" + juce::PluginHostType().getHostDescription() + "\n");
+    }
+
     // Message-thread housekeeping: SoundFont loading, retired objects, restored state.
     startTimerHz (10);
 }
@@ -227,8 +235,13 @@ void MidiChordDetectorAudioProcessor::processBlock (juce::AudioBuffer<float>& bu
     filePlayer_.process (numSamples, readHostPosition(), events_);
     events_.sortStable();
 
+    processCount_.fetch_add (1, std::memory_order_relaxed);
     if (! events_.empty())
+    {
         midiActivity_.store (true, std::memory_order_release);
+        for (const auto& e : events_)
+            sourceEventCount_[static_cast<size_t> (e.source)].fetch_add (1, std::memory_order_relaxed);
+    }
 
     // ------------------------------------------------------------------ 2. chord detection input
     // The tracker follows every (source, channel); the detection filter is applied
@@ -316,6 +329,48 @@ std::vector<int> MidiChordDetectorAudioProcessor::getCurrentNotes()
     return analyzer_.getNotes();
 }
 
+void MidiChordDetectorAudioProcessor::updateTrackProperties (const TrackProperties& properties)
+{
+    // May be called on any (non-audio) thread by some hosts.
+    const juce::SpinLock::ScopedLockType lock (trackLock_);
+    trackName_ = properties.name.value_or (juce::String());
+    trackColour_ = properties.colourARGB.has_value() ? juce::Colour (*properties.colourARGB) : juce::Colour();
+}
+
+void MidiChordDetectorAudioProcessor::writeDiagnostics()
+{
+    if (diagLog_ == juce::File())
+        return;
+
+    std::array<uint32_t, Midi::kNumSources> counts {};
+    bool changed = false;
+    for (size_t i = 0; i < counts.size(); ++i)
+    {
+        counts[i] = sourceEventCount_[i].load (std::memory_order_relaxed);
+        changed = changed || counts[i] != diagLastCount_[i];
+    }
+
+    const auto chord = getCurrentChord();
+    const juce::String chordName = chord != nullptr ? juce::String::fromUTF8 (chord->chordName.c_str()) : "N.C.";
+    changed = changed || chordName != diagLastChord_;
+    if (! changed)
+        return;
+
+    juce::String notes;
+    for (int n : analyzer_.getNotes())
+        notes << n << ' ';
+
+    diagLog_.appendText (juce::Time::getCurrentTime().toString (false, true, true, true)
+                         + " blocks=" + juce::String (processCount_.load())
+                         + " host=" + juce::String (counts[0]) + " file=" + juce::String (counts[1])
+                         + " device=" + juce::String (counts[2])
+                         + " detect=" + juce::String (juce::roundToInt (detectSourceParam_->load()))
+                         + " track='" + getHostTrackName() + "'"
+                         + " notes=[" + notes.trim() + "] chord=" + chordName + "\n");
+    diagLastCount_ = counts;
+    diagLastChord_ = chordName;
+}
+
 void MidiChordDetectorAudioProcessor::setSlashChordMode (ChordDetection::SlashChordMode mode)
 {
     analyzer_.setSlashChordMode (mode);
@@ -382,6 +437,7 @@ void MidiChordDetectorAudioProcessor::closeMidiDevice()
 void MidiChordDetectorAudioProcessor::timerCallback()
 {
     filePlayer_.collectGarbage();
+    writeDiagnostics();
 
     if (restorePending_)
     {
