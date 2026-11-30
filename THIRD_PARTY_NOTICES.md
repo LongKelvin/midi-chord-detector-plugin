@@ -28,6 +28,12 @@ VST is a registered trademark of Steinberg Media Technologies GmbH.
 
 The font may be bundled and embedded in software, but it may not be sold on its own. The OFL copyright notice and license must accompany any distribution of the font.
 
+## Space Grotesk (logo wordmark)
+
+- **Website:** https://github.com/floriankarsten/space-grotesk
+- **Location:** not shipped as a font. The "MIDI Chord Detector" wordmark in `branding/logo/` is set in Space Grotesk Medium and converted to outlines
+- **License:** SIL Open Font License 1.1, https://openfontlicense.org
+
 ## Default SoundFonts (FreePats project)
 
 - **Website:** https://freepats.zenvoid.org
