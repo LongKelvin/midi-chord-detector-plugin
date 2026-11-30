@@ -35,9 +35,10 @@ constexpr SynthEntry kSynths[] = {
 
 struct SoundEntry
 {
-    int soundFontSlot;   ///< -1 for synth sounds
-    int synth;           ///< synth sound (fallback for SoundFont sounds)
+    int soundFontSlot;   ///< -1 unless an SF2 sound
+    int synth;           ///< synth sound (fallback for sample-based sounds)
     const char* name;
+    int sfzSlot = -1;    ///< -1 unless an SFZ sound
 };
 
 // Fixed order — this index is saved as a host parameter. Append only.
@@ -54,6 +55,9 @@ constexpr SoundEntry kSounds[] = {
     { -1, 5, "Synth Suitcase Tremolo EP" },
     { -1, 6, "Synth Bright FM EP" },
     { -1, 7, "Synth Reed EP" },
+    { -1, 0, "Grand Piano (SFZ)", 0 },
+    { -1, 4, "Electric Piano (SFZ)", 1 },
+    { -1, 0, "Custom SFZ", 2 },
 };
 
 constexpr int kNumSounds = static_cast<int> (sizeof (kSounds) / sizeof (kSounds[0]));
@@ -66,6 +70,24 @@ constexpr float kSilenceThreshold = 1.0e-5f;     // -100 dBFS
 constexpr double kSilenceHoldSeconds = 0.1;
 
 bool validSlot (int slot) noexcept { return slot >= 0 && slot < SoundEngine::kNumSoundFontSlots; }
+bool validSfzSlot (int slot) noexcept { return slot >= 0 && slot < SoundEngine::kNumSfzSlots; }
+
+/** Holds the per-block SFZ locks; releases them on every exit path of process(). */
+struct SfzBlockGuard
+{
+    std::array<std::unique_ptr<SfzPlayer>, SoundEngine::kNumSfzSlots>& players;
+    std::array<bool, SoundEngine::kNumSfzSlots>& locked;
+
+    ~SfzBlockGuard()
+    {
+        for (size_t i = 0; i < locked.size(); ++i)
+            if (locked[i])
+            {
+                players[i]->endBlock();
+                locked[i] = false;
+            }
+    }
+};
 
 } // namespace
 
@@ -80,6 +102,9 @@ SoundEngine::SoundEngine()
         soundFonts_[static_cast<size_t> (i)] = sf.get();
         instruments_.push_back (std::move (sf));
     }
+
+    for (auto& p : sfz_)
+        p = std::make_unique<SfzPlayer>();
 
     gain_.snapTo (1.0f);
     reverbMix_.snapTo (0.2f);
@@ -100,6 +125,32 @@ int SoundEngine::getSoundFontSlot (int soundIndex) noexcept
     return (soundIndex >= 0 && soundIndex < kNumSounds) ? kSounds[soundIndex].soundFontSlot : -1;
 }
 
+int SoundEngine::getSfzSlot (int soundIndex) noexcept
+{
+    return (soundIndex >= 0 && soundIndex < kNumSounds) ? kSounds[soundIndex].sfzSlot : -1;
+}
+
+bool SoundEngine::loadSfz (int slot, const std::string& utf8Path, std::string& error)
+{
+    if (! validSfzSlot (slot))
+    {
+        error = "Invalid SFZ slot";
+        return false;
+    }
+    return sfz_[static_cast<size_t> (slot)]->load (utf8Path, error);
+}
+
+void SoundEngine::unloadSfz (int slot)
+{
+    if (validSfzSlot (slot))
+        sfz_[static_cast<size_t> (slot)]->unload();
+}
+
+bool SoundEngine::isSfzLoaded (int slot) const noexcept
+{
+    return validSfzSlot (slot) && sfz_[static_cast<size_t> (slot)]->isLoaded();
+}
+
 void SoundEngine::prepare (double sampleRate, int maxBlockSize)
 {
     sampleRate_ = sampleRate > 0.0 ? sampleRate : 44100.0;
@@ -107,6 +158,8 @@ void SoundEngine::prepare (double sampleRate, int maxBlockSize)
 
     for (auto& inst : instruments_)
         inst->prepare (sampleRate_, blockSize);
+    for (auto& p : sfz_)
+        p->prepare (sampleRate_, blockSize);   // waits for a running SFZ load
 
     reverb_.prepare (sampleRate_);
     reverb_.setParameters (kReverbRoomSize, kReverbDamping, kReverbWidth);
@@ -129,6 +182,13 @@ void SoundEngine::reset() noexcept
 {
     for (auto& inst : instruments_)
         inst->reset();
+    for (auto& p : sfz_)
+        if (p->beginBlock())
+        {
+            p->allSoundOff();
+            p->endBlock();
+        }
+    sfzWasActive_ = false;
     reverb_.clear();
     dcL_.reset();
     dcR_.reset();
@@ -144,8 +204,11 @@ void SoundEngine::setEnabled (bool enabled) noexcept
         return;
     enabled_ = enabled;
     if (! enabled_)
+    {
         for (auto& inst : instruments_)
             inst->releaseAll();   // natural release, tails ring out
+        sfzReleasePending_ = true;
+    }
 }
 
 void SoundEngine::setSound (int soundIndex) noexcept
@@ -208,7 +271,7 @@ bool SoundEngine::anyInstrumentActive() const noexcept
     for (const auto& inst : instruments_)
         if (inst->isActive())
             return true;
-    return false;
+    return sfzWasActive_;
 }
 
 bool SoundEngine::isSilent() const noexcept
@@ -219,6 +282,17 @@ bool SoundEngine::isSilent() const noexcept
 void SoundEngine::noteOn (int slot, int note, float velocity) noexcept
 {
     const auto& entry = kSounds[sound_];
+    if (entry.sfzSlot >= 0)
+    {
+        const auto s = static_cast<size_t> (entry.sfzSlot);
+        if (sfzLocked_[s] && sfz_[s]->isLoaded())
+        {
+            sfz_[s]->noteOn (note, velocity);
+            sfzWasActive_ = true;
+            return;
+        }
+    }
+
     if (entry.soundFontSlot >= 0)
     {
         auto* sf = soundFonts_[static_cast<size_t> (entry.soundFontSlot)];
@@ -247,21 +321,33 @@ void SoundEngine::handleEvent (const Midi::MidiEvent& e) noexcept
     {
         for (auto& inst : instruments_)
             inst->noteOff (slot, e.note());
+        for (size_t i = 0; i < sfz_.size(); ++i)
+            if (sfzLocked_[i])
+                sfz_[i]->noteOff (e.note());
     }
     else if (e.isSustain())
     {
         for (auto& inst : instruments_)
             inst->setSustain (slot, e.isSustainDown());
+        for (size_t i = 0; i < sfz_.size(); ++i)
+            if (sfzLocked_[i])
+                sfz_[i]->controller (64, e.data2);   // sfizz keeps one MIDI state (pedal noise, sustain)
     }
     else if (e.isAllNotesOff())
     {
         for (auto& inst : instruments_)
             inst->allNotesOff (slot);
+        for (size_t i = 0; i < sfz_.size(); ++i)
+            if (sfzLocked_[i])
+                sfz_[i]->controller (123, 0);
     }
     else if (e.isAllSoundOff())
     {
         for (auto& inst : instruments_)
             inst->allSoundOff (slot);
+        for (size_t i = 0; i < sfz_.size(); ++i)
+            if (sfzLocked_[i])
+                sfz_[i]->allSoundOff();
     }
 }
 
@@ -271,6 +357,9 @@ void SoundEngine::renderInstruments (float* left, float* right, int numSamples) 
         return;
     for (auto& inst : instruments_)
         inst->render (left, right, numSamples);
+    for (size_t i = 0; i < sfz_.size(); ++i)
+        if (sfzLocked_[i] && sfz_[i]->isLoaded())
+            sfz_[i]->render (left, right, numSamples);
 }
 
 void SoundEngine::process (const Midi::MidiEvent* events, int numEvents, float* left, float* right, int numSamples) noexcept
@@ -287,6 +376,25 @@ void SoundEngine::process (const Midi::MidiEvent* events, int numEvents, float* 
     // Adopt newly posted SoundFonts (kills that slot's voices, never allocates).
     for (auto* sf : soundFonts_)
         sf->updateFont();
+
+    // SFZ players: try-lock for this block (a player being loaded stays silent).
+    SfzBlockGuard sfzGuard { sfz_, sfzLocked_ };
+    bool sfzAnyLocked = false;
+    for (size_t i = 0; i < sfz_.size(); ++i)
+    {
+        sfzLocked_[i] = sfz_[i]->beginBlock();
+        if (! sfzLocked_[i])
+            continue;
+        sfzAnyLocked = true;
+        sfz_[i]->setFreeWheeling (nonRealtime_);
+        if (sfzReleasePending_)
+        {
+            sfz_[i]->controller (64, 0);
+            sfz_[i]->controller (123, 0);
+        }
+    }
+    if (sfzAnyLocked)
+        sfzReleasePending_ = false;
 
     const bool activeAtStart = anyInstrumentActive();
 
@@ -307,6 +415,13 @@ void SoundEngine::process (const Midi::MidiEvent* events, int numEvents, float* 
     }
     if (pos < numSamples)
         renderInstruments (left + pos, right + pos, numSamples - pos);
+
+    // Track SFZ voice activity (only observable while locked; a loading player is silent).
+    bool sfzActive = false;
+    for (size_t i = 0; i < sfz_.size(); ++i)
+        if (sfzLocked_[i] && sfz_[i]->isLoaded() && sfz_[i]->getActiveVoiceCount() > 0)
+            sfzActive = true;
+    sfzWasActive_ = sfzActive;
 
     if (tailSilent_ && ! activeAtStart && ! startedVoice)
         return;   // fully idle: output stays zero, ~no CPU
