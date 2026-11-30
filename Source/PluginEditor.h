@@ -63,6 +63,7 @@ private:
 
     juce::TextButton sourcesButton_ { "Sources" }, soundButton_ { "Sound" }, viewButton_ { "View" };
     juce::HyperlinkButton websiteLink_;
+    std::unique_ptr<juce::Drawable> logo_;
 
     Drawer drawer_ = Drawer::None;
     bool showStaff_ = true, showKeyboard_ = true, showHistory_ = true, showDetails_ = false;
