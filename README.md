@@ -18,7 +18,7 @@ MIDI Chord Detector analyzes incoming MIDI notes and identifies chords in real-t
 - Slash chord notation for inversions
 - Sustain pedal support
 - Zero latency MIDI pass-through
-- Optional built-in instrument: SoundFont (.sf2) player with bundled Grand, Upright and Electric Piano, plus your own .sf2 files
+- Optional built-in instrument: SoundFont (.sf2) and SFZ (.sfz, via sfizz) player with bundled Grand, Upright and Electric Pianos (incl. Salamander Grand and CP80/Wurlitzer/Pianet SFZ), plus your own .sf2/.sfz files
 - MIDI file player with track selection, loop and DAW-tempo sync
 - Detect from DAW MIDI, a MIDI device, a MIDI file, or all of them
 - Toggleable panels: Sources, Sound, Keyboard, Notation (grand staff), Active Notes Monitor
@@ -34,7 +34,7 @@ MIDI Chord Detector analyzes incoming MIDI notes and identifies chords in real-t
 - **Real-Time Safe** - No allocations in audio thread, zero latency
 - **Sustain Pedal** - Respects CC64 for natural playing
 - **MIDI Pass-Through** - Forwards MIDI to downstream instruments
-- **Built-in Instrument (SoundFont)** - Plays MIDI through SoundFont 2 (`.sf2`) files: ships with three free FreePats SoundFonts (YDP Grand Piano, Upright Piano KW, FM Electric Piano) and loads your own `.sf2` (button or drag & drop, preset selection). Eight synthesized piano/EP sounds are included as well and act as fallback. Off by default; host-automatable; sounds are exposed as host programs
+- **Built-in Instrument (SoundFont + SFZ)** - Plays MIDI through SoundFont 2 (`.sf2`) files and SFZ instruments (`.sfz` + WAV/FLAC, played by the sfizz library with disk streaming). Ships with free libraries: YDP Grand, Upright Piano KW and FM Electric Piano (SF2, FreePats) plus Salamander Grand Piano and Greg Sullivan's CP80 / Wurlitzer EP200 / Pianet T (SFZ). Load your own `.sf2`/`.sfz` (button or drag & drop) and pick presets / instruments. Eight synthesized piano/EP sounds are included and act as fallback. Off by default; host-automatable; sounds are exposed as host programs
 - **MIDI File Monitoring** - Load (or drag & drop) a `.mid` file, pick a track, play/loop it or follow the DAW transport; its notes go through the same chord detection
 - **MIDI Sources** - Choose what drives detection (DAW / MIDI file / MIDI device / all) and filter by MIDI channel; optionally open a MIDI input device directly from the plugin
 - **Standalone App** - The plugin also builds as a standalone application with audio/MIDI device settings
@@ -81,7 +81,7 @@ MIDI Chord Detector analyzes incoming MIDI notes and identifies chords in real-t
 .\build.ps1
 # Plugin will be in: build\MidiChordDetector_artefacts\Release\VST3\
 ```
-`build.ps1` also runs `setup_soundfonts.ps1`, which downloads the three default SoundFonts (~210 MB) into `soundfonts/`; CMake copies them into the VST3 bundle (`Contents/Resources/SoundFonts`). Without them the plugin still works and plays its synthesized fallback sounds. Extra `.sf2` files can be put in `%APPDATA%\MidiChordDetector\SoundFonts` or loaded from the plugin UI.
+`build.ps1` also fetches sfizz (SFZ player, into `Resources/sfizz`) and runs `setup_soundfonts.ps1`, which downloads the default SoundFonts (~210 MB) and SFZ libraries (~730 MB; skip with `setup_soundfonts.ps1 -SkipSfz`) into `soundfonts/`; CMake copies them into the VST3 bundle (`Contents/Resources/SoundFonts`). Without them the plugin still works and plays its synthesized fallback sounds. Extra `.sf2`/`.sfz` files can be put in `%APPDATA%\MidiChordDetector\SoundFonts` or loaded from the plugin UI.
 
 **From Source (macOS / Linux):**
 ```bash
@@ -103,7 +103,7 @@ See [Docs/Build-macOS.md](Docs/Build-macOS.md) for full details and troubleshoot
 - **Sparse voicings** - May misidentify incomplete voicings without harmonic context
 - **Platform** - Windows and macOS supported; primarily tested with Cubase (Windows) and Ableton Live (macOS)
 - **Detection settings** - Slash-chord mode and minimum note count are not yet exposed in the UI
-- **Built-in instrument** - SF2 modulators other than the velocity defaults are ignored; SF3 (compressed) SoundFonts are not supported; no pitch bend or half-pedaling
+- **Built-in instrument** - SF2: modulators other than the velocity defaults are ignored and SF3 (compressed) SoundFonts are not supported; SFZ: whatever sfizz 1.2.3 supports (most of SFZ v2); no pitch bend or half-pedaling for the synthesized sounds
 - **Direct MIDI device input** - Some Windows MIDI drivers are single-client, so a device already used by the DAW may not open from the plugin
 
 ## Troubleshooting
