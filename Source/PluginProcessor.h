@@ -21,7 +21,7 @@
  * VST3 Instrument that detects chords from MIDI and can optionally play it
  * through a built-in instrument engine.
  *
- * Common MIDI pipeline (see Docs/MIDI-Sources-and-Instrument-Engine-Design.md):
+ * Common MIDI pipeline:
  *
  *   host MIDI ─┐
  *   device   ──┼─► MidiEventBuffer ─► [MidiFilter] ─► NoteStateTracker ─► NoteStatePublisher ══► ChordAnalyzer (UI thread)

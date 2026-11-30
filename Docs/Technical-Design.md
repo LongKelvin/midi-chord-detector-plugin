@@ -84,8 +84,7 @@ This plugin is intentionally a **VST3 Instrument**, not a MIDI Effect. This is a
 
 ### Internal Data Flow (v3.2)
 
-Since v3.2 every MIDI source goes through one pipeline. Full design:
-[`Docs/MIDI-Sources-and-Instrument-Engine-Design.md`](MIDI-Sources-and-Instrument-Engine-Design.md).
+Since v3.2 every MIDI source (host/DAW, MIDI device, MIDI file) goes through one pipeline:
 
 ```text
                  ┌──────────────── PluginProcessor::processBlock (audio thread) ─────────────────┐
