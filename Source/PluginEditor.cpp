@@ -6,7 +6,7 @@
 MidiChordDetectorAudioProcessorEditor::MidiChordDetectorAudioProcessorEditor (MidiChordDetectorAudioProcessor& p)
     : AudioProcessorEditor (&p),
       audioProcessor (p),
-      soundPanel_ (p.getParameters()),
+      soundPanel_ (p),
       sourcePanel_ (p)
 {
     // Wider window to comfortably display the full 88-key piano (52 white keys)

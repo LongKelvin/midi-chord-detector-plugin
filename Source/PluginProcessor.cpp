@@ -14,6 +14,8 @@ const juce::Identifier kStateFileLoop     { "fileLoop" };
 const juce::Identifier kStateFileSync     { "fileSync" };
 const juce::Identifier kStateForwardMidi  { "forwardMidi" };
 const juce::Identifier kStateDevice       { "midiDevice" };
+const juce::Identifier kStateCustomSf2    { "customSoundFont" };
+const juce::Identifier kStateSf2Presets   { "soundFontPresets" };   // "p0,p1,p2,p3"
 
 } // namespace
 
@@ -34,8 +36,8 @@ MidiChordDetectorAudioProcessor::MidiChordDetectorAudioProcessor()
 
     analyzer_.setMinimumNotes (2);
 
-    // Message-thread housekeeping: delete retired MIDI sequences, apply restored state.
-    startTimerHz (4);
+    // Message-thread housekeeping: SoundFont loading, retired objects, restored state.
+    startTimerHz (10);
 }
 
 MidiChordDetectorAudioProcessor::~MidiChordDetectorAudioProcessor()
@@ -244,6 +246,8 @@ void MidiChordDetectorAudioProcessor::processBlock (juce::AudioBuffer<float>& bu
     soundEngine_.setSound (juce::roundToInt (soundParam_->load()));
     soundEngine_.setVolumeDb (volumeParam_->load());
     soundEngine_.setReverbMix (reverbParam_->load());
+    for (int slot = 0; slot < Sound::SoundEngine::kNumSoundFontSlots; ++slot)
+        soundEngine_.setSoundFontPreset (slot, soundFontPresets_[static_cast<size_t> (slot)].load (std::memory_order_relaxed));
 
     const int numChannels = buffer.getNumChannels();
     if (numChannels == 0 || numSamples > scratch_.getNumSamples())
@@ -390,7 +394,46 @@ void MidiChordDetectorAudioProcessor::timerCallback()
 
         if (pendingDeviceRestore_.isNotEmpty())
             openMidiDevice (pendingDeviceRestore_, error);
+
+        soundFonts_.setCustomFile (pendingCustomSoundFontRestore_);
     }
+
+    // Lazy SoundFont loading for the selected sound (only while the built-in sound
+    // is on, so users who route MIDI elsewhere pay no memory), idle unloading,
+    // engine garbage collection.
+    const bool soundOn = soundOnParam_->load() >= 0.5f;
+    soundFonts_.update (soundOn ? getSelectedSoundFontSlot() : -1);
+}
+
+//==============================================================================
+// SoundFonts (message thread)
+
+int MidiChordDetectorAudioProcessor::getSelectedSoundFontSlot() const noexcept
+{
+    return Sound::SoundEngine::getSoundFontSlot (juce::roundToInt (soundParam_->load()));
+}
+
+void MidiChordDetectorAudioProcessor::setSoundFontPreset (int slot, int presetIndex) noexcept
+{
+    if (juce::isPositiveAndBelow (slot, Sound::SoundEngine::kNumSoundFontSlots))
+        soundFontPresets_[static_cast<size_t> (slot)].store (juce::jmax (0, presetIndex));
+}
+
+int MidiChordDetectorAudioProcessor::getSoundFontPreset (int slot) const noexcept
+{
+    return juce::isPositiveAndBelow (slot, Sound::SoundEngine::kNumSoundFontSlots)
+               ? soundFontPresets_[static_cast<size_t> (slot)].load() : 0;
+}
+
+void MidiChordDetectorAudioProcessor::loadCustomSoundFont (const juce::File& file)
+{
+    soundFonts_.setCustomFile (file);
+    setSoundFontPreset (SoundFontManager::kCustomSlot, 0);
+    if (auto* p = parameters_.getParameter (kParamSound))
+        p->setValueNotifyingHost (p->convertTo0to1 (static_cast<float> (kCustomSoundIndex)));
+    if (auto* p = parameters_.getParameter (kParamSoundOn))
+        p->setValueNotifyingHost (1.0f);                   // loading a SoundFont means "I want to hear it"
+    soundFonts_.update (SoundFontManager::kCustomSlot);   // start loading right away
 }
 
 //==============================================================================
@@ -411,6 +454,12 @@ void MidiChordDetectorAudioProcessor::getStateInformation (juce::MemoryBlock& de
     state.setProperty (kStateFileSync, filePlayer_.isSyncToHost(), nullptr);
     state.setProperty (kStateForwardMidi, getForwardInternalMidi(), nullptr);
     state.setProperty (kStateDevice, deviceInput_.getDeviceIdentifier(), nullptr);
+    state.setProperty (kStateCustomSf2, soundFonts_.getCustomFile().getFullPathName(), nullptr);
+
+    juce::StringArray presets;
+    for (int slot = 0; slot < Sound::SoundEngine::kNumSoundFontSlots; ++slot)
+        presets.add (juce::String (getSoundFontPreset (slot)));
+    state.setProperty (kStateSf2Presets, presets.joinIntoString (","), nullptr);
 
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
@@ -434,6 +483,14 @@ void MidiChordDetectorAudioProcessor::setStateInformation (const void* data, int
     pendingFileRestore_ = juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
     pendingTrackRestore_ = state.getProperty (kStateFileTrack, Midi::MidiSequence::kAllTracks);
     pendingDeviceRestore_ = state.getProperty (kStateDevice).toString();
+
+    const juce::String sf2Path = state.getProperty (kStateCustomSf2).toString();
+    pendingCustomSoundFontRestore_ = juce::File::isAbsolutePath (sf2Path) ? juce::File (sf2Path) : juce::File();
+
+    const auto presets = juce::StringArray::fromTokens (state.getProperty (kStateSf2Presets).toString(), ",", {});
+    for (int slot = 0; slot < Sound::SoundEngine::kNumSoundFontSlots; ++slot)
+        setSoundFontPreset (slot, slot < presets.size() ? presets[slot].getIntValue() : 0);
+
     restorePending_ = true;
 }
 

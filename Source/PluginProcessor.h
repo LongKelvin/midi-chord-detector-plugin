@@ -8,6 +8,8 @@
 #include "midi/NoteStateTracker.h"
 #include "midi/juce/MidiDeviceInput.h"
 #include "sound_engine/SoundEngine.h"
+#include "plugin/SoundFontManager.h"
+#include <array>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -130,6 +132,22 @@ public:
     void closeMidiDevice();
     juce::String getMidiDeviceIdentifier() const { return deviceInput_.getDeviceIdentifier(); }
 
+    //==============================================================================
+    // SoundFonts — message thread only
+    SoundFontManager& getSoundFontManager() noexcept { return soundFonts_; }
+
+    /** SoundFont slot of the currently selected sound, or -1 for a synthesized sound. */
+    int getSelectedSoundFontSlot() const noexcept;
+
+    /** Preset (index into the slot's SoundFont preset list) used for new notes. */
+    void setSoundFontPreset (int slot, int presetIndex) noexcept;
+    int  getSoundFontPreset (int slot) const noexcept;
+
+    /** Use a user .sf2 file: sets the custom slot and selects the "Custom SoundFont" sound. */
+    void loadCustomSoundFont (const juce::File& file);
+
+    static constexpr int kCustomSoundIndex = 3;   ///< "Custom SoundFont" in the sound list
+
 private:
     //==============================================================================
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -153,6 +171,7 @@ private:
     Midi::MidiFilter        activeFilter_;
     Sound::SoundEngine      soundEngine_;
     juce::AudioBuffer<float> scratch_;
+    std::array<std::atomic<int>, Sound::SoundEngine::kNumSoundFontSlots> soundFontPresets_ {};
 
     // ---- cross-thread
     Midi::NoteStatePublisher notePublisher_;
@@ -167,8 +186,10 @@ private:
     bool newChord_ = false;
     std::unique_ptr<LoadedFileInfo> loadedFile_;
     Midi::MidiDeviceInput deviceInput_ { deviceQueue_ };
+    SoundFontManager soundFonts_ { soundEngine_ };
     juce::String pendingDeviceRestore_;
     juce::File pendingFileRestore_;
+    juce::File pendingCustomSoundFontRestore_;
     int pendingTrackRestore_ = Midi::MidiSequence::kAllTracks;
     bool restorePending_ = false;
 
