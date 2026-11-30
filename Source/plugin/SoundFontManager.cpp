@@ -86,8 +86,17 @@ juce::Array<juce::File> SoundFontManager::getSearchDirectories()
                   .getChildFile ("MidiChordDetector").getChildFile ("SoundFonts"));
    #endif
 
+    // 4. Shared, machine-wide folder (written once by the Windows installer for VST3 + standalone)
+   #if JUCE_MAC
+    dirs.add (juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
+                  .getChildFile ("Application Support/MidiChordDetector/SoundFonts"));
+   #else
+    dirs.add (juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
+                  .getChildFile ("MidiChordDetector").getChildFile ("SoundFonts"));
+   #endif
+
    #ifdef MCD_DEV_SOUNDFONT_DIR
-    // 4. Development/test builds: the repository's soundfonts/ folder
+    // 5. Development/test builds: the repository's soundfonts/ folder
     dirs.add (juce::File (MCD_DEV_SOUNDFONT_DIR));
    #endif
 

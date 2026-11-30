@@ -82,10 +82,18 @@ A plugin can only read the MIDI its host sends to it - it cannot look inside oth
 
 ## Installation
 
-**From Release:**
+**Installer (Windows, recommended):** download from [Releases](../../releases) and run one of:
+- `MIDI_Chord_Detector_v<version>_Setup_Lite.exe` - small; ticks "Download piano sounds" by default (untick it for synthesized sounds only)
+- `MIDI_Chord_Detector_v<version>_Setup_Full.exe` - piano sounds included, no internet needed
+
+Both install the VST3 plugin, the standalone app and (optionally) the piano sounds, shared by both, in `C:\ProgramData\MidiChordDetector\SoundFonts`. Restart your DAW and rescan plugins.
+
+**Zip (manual):**
 1. Download from [Releases](../../releases)
 2. Extract `MIDI Chord Detector.vst3` to `C:\Program Files\Common Files\VST3\`
 3. Restart DAW and rescan plugins
+
+Installers are built from a Release build with `.\build_installer.ps1` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)); it also writes the sounds zip that the Lite installer downloads, which has to be attached to the matching GitHub release.
 
 **From Source (Windows):**
 ```powershell
