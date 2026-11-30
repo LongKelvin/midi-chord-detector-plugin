@@ -1,6 +1,7 @@
 #include "SoundEngine.h"
 #include "instruments/ElectricPianoInstrument.h"
 #include "instruments/PianoInstrument.h"
+#include "soundfont/SoundFontInstrument.h"
 #include <algorithm>
 #include <cmath>
 
@@ -11,25 +12,48 @@ static_assert (Midi::kNumSources * Midi::kNumChannels <= VoicePool::kMaxSlots,
 
 namespace {
 
-enum InstrumentId { kPiano = 0, kElectricPiano = 1 };
+// Instrument order in instruments_: synth piano, synth EP, then the SF slots.
+enum InstrumentId { kSynthPiano = 0, kSynthEPiano = 1, kFirstSoundFont = 2 };
 
-struct SoundEntry
+struct SynthEntry
 {
     int instrument;
     int preset;
+};
+
+// Synth sounds (index = synth sound number).
+constexpr SynthEntry kSynths[] = {
+    { kSynthPiano, 0 },  // 0 Concert Grand
+    { kSynthPiano, 1 },  // 1 Bright Grand
+    { kSynthPiano, 2 },  // 2 Mellow Grand
+    { kSynthPiano, 3 },  // 3 Upright Piano
+    { kSynthEPiano, 0 }, // 4 Classic Tine EP
+    { kSynthEPiano, 1 }, // 5 Suitcase Tremolo EP
+    { kSynthEPiano, 2 }, // 6 Bright FM EP
+    { kSynthEPiano, 3 }, // 7 Reed EP
+};
+
+struct SoundEntry
+{
+    int soundFontSlot;   ///< -1 for synth sounds
+    int synth;           ///< synth sound (fallback for SoundFont sounds)
     const char* name;
 };
 
 // Fixed order — this index is saved as a host parameter. Append only.
 constexpr SoundEntry kSounds[] = {
-    { kPiano,         0, "Concert Grand" },
-    { kPiano,         1, "Bright Grand" },
-    { kPiano,         2, "Mellow Grand" },
-    { kPiano,         3, "Upright Piano" },
-    { kElectricPiano, 0, "Classic Tine EP" },
-    { kElectricPiano, 1, "Suitcase Tremolo EP" },
-    { kElectricPiano, 2, "Bright FM EP" },
-    { kElectricPiano, 3, "Reed EP" },
+    { 0, 0, "Grand Piano (SF2)" },
+    { 1, 3, "Upright Piano (SF2)" },
+    { 2, 4, "Electric Piano (SF2)" },
+    { 3, 0, "Custom SoundFont" },
+    { -1, 0, "Synth Concert Grand" },
+    { -1, 1, "Synth Bright Grand" },
+    { -1, 2, "Synth Mellow Grand" },
+    { -1, 3, "Synth Upright Piano" },
+    { -1, 4, "Synth Classic Tine EP" },
+    { -1, 5, "Synth Suitcase Tremolo EP" },
+    { -1, 6, "Synth Bright FM EP" },
+    { -1, 7, "Synth Reed EP" },
 };
 
 constexpr int kNumSounds = static_cast<int> (sizeof (kSounds) / sizeof (kSounds[0]));
@@ -41,6 +65,8 @@ constexpr double kSmoothingSeconds = 0.02;
 constexpr float kSilenceThreshold = 1.0e-5f;     // -100 dBFS
 constexpr double kSilenceHoldSeconds = 0.1;
 
+bool validSlot (int slot) noexcept { return slot >= 0 && slot < SoundEngine::kNumSoundFontSlots; }
+
 } // namespace
 
 SoundEngine::SoundEngine()
@@ -48,6 +74,12 @@ SoundEngine::SoundEngine()
     // Order must match InstrumentId.
     instruments_.push_back (std::make_unique<PianoInstrument>());
     instruments_.push_back (std::make_unique<ElectricPianoInstrument>());
+    for (int i = 0; i < kNumSoundFontSlots; ++i)
+    {
+        auto sf = std::make_unique<SoundFontInstrument>();
+        soundFonts_[static_cast<size_t> (i)] = sf.get();
+        instruments_.push_back (std::move (sf));
+    }
 
     gain_.snapTo (1.0f);
     reverbMix_.snapTo (0.2f);
@@ -61,6 +93,11 @@ int SoundEngine::getNumSounds() noexcept { return kNumSounds; }
 const char* SoundEngine::getSoundName (int soundIndex) noexcept
 {
     return (soundIndex >= 0 && soundIndex < kNumSounds) ? kSounds[soundIndex].name : "";
+}
+
+int SoundEngine::getSoundFontSlot (int soundIndex) noexcept
+{
+    return (soundIndex >= 0 && soundIndex < kNumSounds) ? kSounds[soundIndex].soundFontSlot : -1;
 }
 
 void SoundEngine::prepare (double sampleRate, int maxBlockSize)
@@ -114,9 +151,15 @@ void SoundEngine::setEnabled (bool enabled) noexcept
 void SoundEngine::setSound (int soundIndex) noexcept
 {
     sound_ = std::clamp (soundIndex, 0, kNumSounds - 1);
-    const auto& entry = kSounds[sound_];
-    currentInstrument_ = entry.instrument;
-    instruments_[static_cast<size_t> (currentInstrument_)]->setPreset (entry.preset);
+    Instrument* unused = nullptr;
+    selectSynth (kSounds[sound_].synth, unused);   // keeps synth instrument FX (e.g. tremolo) in sync
+}
+
+void SoundEngine::selectSynth (int synthIndex, Instrument*& instrument) noexcept
+{
+    const auto& s = kSynths[std::clamp (synthIndex, 0, 7)];
+    instrument = instruments_[static_cast<size_t> (s.instrument)].get();
+    instrument->setPreset (s.preset);
 }
 
 void SoundEngine::setVolumeDb (float dB) noexcept
@@ -127,6 +170,29 @@ void SoundEngine::setVolumeDb (float dB) noexcept
 void SoundEngine::setReverbMix (float mix01) noexcept
 {
     reverbMix_.setTarget (std::clamp (mix01, 0.0f, 1.0f));
+}
+
+void SoundEngine::setSoundFontPreset (int slot, int presetIndex) noexcept
+{
+    if (validSlot (slot))
+        soundFonts_[static_cast<size_t> (slot)]->setPreset (presetIndex);
+}
+
+void SoundEngine::setSoundFont (int slot, std::shared_ptr<const SoundFont> font)
+{
+    if (validSlot (slot))
+        soundFonts_[static_cast<size_t> (slot)]->setSoundFont (std::move (font));
+}
+
+void SoundEngine::collectGarbage()
+{
+    for (auto* sf : soundFonts_)
+        sf->collectGarbage();
+}
+
+bool SoundEngine::isSoundFontActive (int slot) const noexcept
+{
+    return validSlot (slot) && soundFonts_[static_cast<size_t> (slot)]->isFontActive();
 }
 
 int SoundEngine::getActiveVoiceCount() const noexcept
@@ -150,6 +216,24 @@ bool SoundEngine::isSilent() const noexcept
     return tailSilent_ && ! anyInstrumentActive();
 }
 
+void SoundEngine::noteOn (int slot, int note, float velocity) noexcept
+{
+    const auto& entry = kSounds[sound_];
+    if (entry.soundFontSlot >= 0)
+    {
+        auto* sf = soundFonts_[static_cast<size_t> (entry.soundFontSlot)];
+        if (sf->getFont() != nullptr && sf->getFont()->getNumPresets() > 0)
+        {
+            sf->noteOn (slot, note, velocity);
+            return;
+        }
+    }
+
+    Instrument* synth = nullptr;
+    selectSynth (entry.synth, synth);
+    synth->noteOn (slot, note, velocity);
+}
+
 void SoundEngine::handleEvent (const Midi::MidiEvent& e) noexcept
 {
     const int slot = e.slot();
@@ -157,7 +241,7 @@ void SoundEngine::handleEvent (const Midi::MidiEvent& e) noexcept
     if (e.isNoteOn())
     {
         if (enabled_)
-            instruments_[static_cast<size_t> (currentInstrument_)]->noteOn (slot, e.note(), e.velocityNormalised());
+            noteOn (slot, e.note(), e.velocityNormalised());
     }
     else if (e.isNoteOff())
     {
@@ -199,6 +283,10 @@ void SoundEngine::process (const Midi::MidiEvent* events, int numEvents, float* 
 
     if (! prepared_)
         return;
+
+    // Adopt newly posted SoundFonts (kills that slot's voices, never allocates).
+    for (auto* sf : soundFonts_)
+        sf->updateFont();
 
     const bool activeAtStart = anyInstrumentActive();
 

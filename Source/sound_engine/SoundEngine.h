@@ -4,37 +4,50 @@
 #include "Instrument.h"
 #include "dsp/DspUtils.h"
 #include "dsp/Reverb.h"
+#include "soundfont/SoundFont.h"
+#include <array>
 #include <memory>
 #include <vector>
 
 namespace Sound {
 
+class SoundFontInstrument;
+
 /**
  * SoundEngine — the built-in instrument (JUCE-free).
  *
- * Owns every instrument (created up front, all prepared, so switching sounds
- * never allocates). A "sound" is a flat index over (instrument, preset):
+ * Instruments: two synthesized ones (acoustic piano, electric piano) and
+ * kNumSoundFontSlots SF2 sample players. All are created up front and all are
+ * prepared, so switching sounds never allocates. Sound list (fixed order —
+ * saved as a host parameter, append-only):
  *
- *   0 Concert Grand        4 Classic Tine EP
- *   1 Bright Grand         5 Suitcase Tremolo EP
- *   2 Mellow Grand         6 Bright FM EP
- *   3 Upright Piano        7 Reed EP
+ *   0 Grand Piano (SF2)     → SoundFont slot 0, fallback Synth Concert Grand
+ *   1 Upright Piano (SF2)   → slot 1, fallback Synth Upright Piano
+ *   2 Electric Piano (SF2)  → slot 2, fallback Synth Classic Tine EP
+ *   3 Custom SoundFont      → slot 3, fallback Synth Concert Grand
+ *   4..11 Synth Concert Grand, Bright Grand, Mellow Grand, Upright Piano,
+ *         Classic Tine EP, Suitcase Tremolo EP, Bright FM EP, Reed EP
  *
- * The order is fixed: it is stored as a host parameter.
+ * When the selected sound's slot has no active font (not loaded yet, missing
+ * file, unloaded) new notes are played by its fallback synth sound, so there
+ * is always sound.
  *
- * Event handling is sample-accurate: the block is rendered in segments
- * between event offsets. New notes go to the selected instrument; note-offs,
- * sustain and CC120/123 go to every instrument, so a switch never leaves
- * hanging notes and sounding notes keep their tails.
+ * Event handling is sample-accurate (segments between event offsets). New
+ * notes go to the resolved instrument; note-offs, sustain and CC120/123 go to
+ * every instrument, so switching never leaves hanging notes and sounding
+ * notes keep their tails.
  *
  * Master chain: smoothed gain → stereo reverb (send) → DC blocker → safety clip.
  *
- * Threading: prepare() on a non-real-time thread; everything else on the
- * audio thread, no allocation/locks/IO.
+ * Threading: prepare(), setSoundFont(), collectGarbage() on the message
+ * thread; isSoundFontActive() on any thread; everything else on the audio
+ * thread (no allocation/locks/IO).
  */
 class SoundEngine
 {
 public:
+    static constexpr int kNumSoundFontSlots = 4;
+
     SoundEngine();
     ~SoundEngine();
 
@@ -44,13 +57,25 @@ public:
     void prepare (double sampleRate, int maxBlockSize);
     void reset() noexcept;
 
+    // ---------------------------------------------------------- audio thread, block rate
     void setEnabled (bool enabled) noexcept;
     void setSound (int soundIndex) noexcept;
     void setVolumeDb (float dB) noexcept;
     void setReverbMix (float mix01) noexcept;
+    void setSoundFontPreset (int slot, int presetIndex) noexcept;
 
     /** Overwrites left/right with the engine output. Events must be sorted by sampleOffset. */
     void process (const Midi::MidiEvent* events, int numEvents, float* left, float* right, int numSamples) noexcept;
+
+    // ---------------------------------------------------------------- message thread
+    /** Install (or with nullptr, unload) the font of a slot. Takes effect at the next process(). */
+    void setSoundFont (int slot, std::shared_ptr<const SoundFont> font);
+    /** Releases font holders retired by the audio thread. Call periodically (timer). */
+    void collectGarbage();
+
+    // ------------------------------------------------------------------------ any thread
+    /** True once the audio thread has adopted a (non-null) font for this slot. */
+    bool isSoundFontActive (int slot) const noexcept;
 
     int  getActiveVoiceCount() const noexcept;
     bool isSilent() const noexcept;
@@ -60,19 +85,23 @@ public:
     static int getNumSounds() noexcept;
     static const char* getSoundName (int soundIndex) noexcept;
     static int getDefaultSound() noexcept { return 0; }
+    /** SoundFont slot used by a sound, or -1 for synth sounds. */
+    static int getSoundFontSlot (int soundIndex) noexcept;
 
 private:
     void handleEvent (const Midi::MidiEvent& e) noexcept;
+    void noteOn (int slot, int note, float velocity) noexcept;
+    void selectSynth (int synthIndex, Instrument*& instrument) noexcept;
     void renderInstruments (float* left, float* right, int numSamples) noexcept;
     bool anyInstrumentActive() const noexcept;
 
     std::vector<std::unique_ptr<Instrument>> instruments_;
+    std::array<SoundFontInstrument*, kNumSoundFontSlots> soundFonts_ {};
 
     double sampleRate_ = 44100.0;
     bool prepared_ = false;
     bool enabled_ = true;
     int sound_ = 0;
-    int currentInstrument_ = 0;
 
     dsp::Smoother gain_, reverbMix_;
     dsp::Reverb reverb_;

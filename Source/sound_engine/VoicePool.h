@@ -48,6 +48,8 @@ public:
     void allSoundOff (int slot) noexcept;
     /** Fast fade of every voice. */
     void fadeAll() noexcept;
+    /** Immediate silence of every voice; pedal state is kept. */
+    void killVoices() noexcept;
     /** Immediate silence, pedals up. */
     void killAll() noexcept;
 
@@ -61,6 +63,7 @@ public:
 
     /** For tests / introspection. */
     const Voice* getVoice (int index) const noexcept { return voices_[static_cast<size_t> (index)].get(); }
+    Voice* getVoice (int index) noexcept { return voices_[static_cast<size_t> (index)].get(); }
 
 private:
     Voice* findFreeVoice() noexcept;

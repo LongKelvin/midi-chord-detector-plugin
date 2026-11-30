@@ -118,6 +118,12 @@ void VoicePool::fadeAll() noexcept
             v->fadeOut (kStealFadeSeconds);
 }
 
+void VoicePool::killVoices() noexcept
+{
+    for (auto& v : voices_)
+        v->kill();
+}
+
 void VoicePool::killAll() noexcept
 {
     sustain_.fill (false);

@@ -32,10 +32,10 @@ public:
     void prepare (double sampleRate, int maxBlockSize);
 
     /** Selects the preset used by subsequently started notes (and instrument FX). */
-    void setPreset (int index) noexcept;
+    virtual void setPreset (int index) noexcept;
     int  getPreset() const noexcept { return preset_; }
 
-    void noteOn (int slot, int note, float velocity) noexcept { pool_.noteOn (slot, note, velocity, preset_); }
+    void noteOn (int slot, int note, float velocity) noexcept { beforeNoteOn (slot, note, velocity); pool_.noteOn (slot, note, velocity, preset_); }
     void noteOff (int slot, int note) noexcept               { pool_.noteOff (slot, note); }
     void setSustain (int slot, bool down) noexcept           { pool_.setSustain (slot, down); }
     void allNotesOff (int slot) noexcept                     { pool_.allNotesOff (slot); }
@@ -57,6 +57,9 @@ protected:
     virtual std::unique_ptr<Voice> createVoice() = 0;
     virtual void onPrepare (double sampleRate, int maxBlockSize) { (void) sampleRate; (void) maxBlockSize; }
     virtual void onReset() noexcept {}
+    /** Called before a note is allocated (e.g. to fade voices of the same exclusive class). */
+    virtual void beforeNoteOn (int slot, int note, float velocity) noexcept { (void) slot; (void) note; (void) velocity; }
+    VoicePool& pool() noexcept { return pool_; }
     /** Instrument-level processing of the instrument bus (in place). */
     virtual void postProcess (float* left, float* right, int numSamples) noexcept { (void) left; (void) right; (void) numSamples; }
 
