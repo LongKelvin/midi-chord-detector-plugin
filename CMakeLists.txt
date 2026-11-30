@@ -1,9 +1,14 @@
 cmake_minimum_required(VERSION 3.15)
 
 # Project version - single source of truth for version numbers
-set(PROJECT_VERSION "3.1.0")
+set(PROJECT_VERSION "3.2.0")
 
 project(MidiChordDetector VERSION ${PROJECT_VERSION})
+
+# Optional SFZ support via sfizz (fetched into Resources/sfizz). sfizz uses the
+# static MSVC runtime, so the whole project does (no VC++ redistributable needed).
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MCDSfizz.cmake)
+mcd_use_static_msvc_runtime()
 
 # JUCE Framework Setup
 # Priority order:
@@ -52,6 +57,8 @@ endif()
 message(STATUS "Using JUCE from: ${JUCE_DIR}")
 add_subdirectory(${JUCE_DIR} JUCE EXCLUDE_FROM_ALL)
 
+mcd_add_sfizz("${CMAKE_CURRENT_SOURCE_DIR}/Resources/sfizz")
+
 # Override VST3 copy destination so builds work without admin privileges.
 # Defaults to the user-level VST3 folder on Windows ($APPDATA/VST3).
 # Pass -DJUCE_VST3_COPY_DIR_OVERRIDE="C:/Program Files/Common Files/VST3"
@@ -95,7 +102,7 @@ juce_add_plugin(MidiChordDetector
     COMPANY_NAME "MusicProgrammings"
     PLUGIN_MANUFACTURER_CODE Mprg
     PLUGIN_CODE Mcdt
-    FORMATS VST3
+    FORMATS VST3 Standalone
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT TRUE
@@ -106,22 +113,37 @@ juce_add_plugin(MidiChordDetector
     VST3_CATEGORIES "Instrument"
 )
 
+# Common MIDI pipeline (JUCE-free core + JUCE adapters) and built-in sound engine
+file(GLOB MIDI_PIPELINE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/midi/*.cpp")
+file(GLOB MIDI_JUCE_ADAPTER_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/midi/juce/*.cpp")
+file(GLOB_RECURSE SOUND_ENGINE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/sound_engine/*.cpp")
+
 # Source files
-target_sources(MidiChordDetector
-    PRIVATE
-        Source/PluginProcessor.cpp
-        Source/PluginEditor.cpp
-        # Chord detection modules
-        Source/chord_detection/detector/ChordDetector.cpp
-        Source/chord_detection/detector/ChordPatterns.cpp
-        Source/chord_detection/detector/ChordScoring.cpp
-        Source/chord_detection/detector/VoicingAnalyzer.cpp
-        Source/chord_detection/detector/ChordFormatter.cpp
-        Source/chord_detection/detector/NoteUtils.cpp
-        # UI components (shared between plugin and standalone)
-        Source/ui/ChordDisplayComponent.cpp
-        Source/ui/PianoKeyboardView.cpp
+set(MCD_PLUGIN_SOURCES
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/chord_detection/api/ChordAnalyzer.cpp
+    ${MIDI_PIPELINE_SOURCES}
+    ${MIDI_JUCE_ADAPTER_SOURCES}
+    ${SOUND_ENGINE_SOURCES}
+    Source/ui/SoundPanelComponent.cpp
+    Source/ui/MidiSourcePanelComponent.cpp
+    Source/plugin/SoundFontManager.cpp
+    # Chord detection modules
+    Source/chord_detection/detector/ChordDetector.cpp
+    Source/chord_detection/detector/ChordPatterns.cpp
+    Source/chord_detection/detector/ChordScoring.cpp
+    Source/chord_detection/detector/VoicingAnalyzer.cpp
+    Source/chord_detection/detector/ChordFormatter.cpp
+    Source/chord_detection/detector/NoteUtils.cpp
+    # UI components (shared between plugin and standalone)
+    Source/ui/ChordDisplayComponent.cpp
+    Source/ui/PianoKeyboardView.cpp
 )
+target_sources(MidiChordDetector PRIVATE ${MCD_PLUGIN_SOURCES})
 
 # Compile definitions
 target_compile_definitions(MidiChordDetector
@@ -144,6 +166,7 @@ target_link_libraries(MidiChordDetector
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+mcd_link_sfizz(MidiChordDetector)
 
 # C++17 required
 target_compile_features(MidiChordDetector PRIVATE cxx_std_17)
@@ -153,6 +176,47 @@ target_include_directories(MidiChordDetector
     PRIVATE
         Source
 )
+
+#===============================================================================
+# Default SoundFonts — fetched into soundfonts/ by setup_soundfonts.ps1 /
+# build.sh (not stored in git). Copied into the VST3 bundle
+# (Contents/Resources/SoundFonts) and next to the standalone executable.
+# Optional: without them the plugin falls back to its synthesized sounds.
+#===============================================================================
+file(GLOB MCD_SOUNDFONT_CONTENT "${CMAKE_CURRENT_SOURCE_DIR}/soundfonts/*")
+
+if(MCD_SOUNDFONT_CONTENT)
+    list(LENGTH MCD_SOUNDFONT_CONTENT _sf_count)
+    message(STATUS "Bundling ${_sf_count} SoundFont file(s)/SFZ librar(y/ies) from soundfonts/")
+
+    # copy_directory_if_different avoids re-copying ~1 GB of samples on every build
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+        set(_copy_dir_cmd copy_directory_if_different)
+    else()
+        set(_copy_dir_cmd copy_directory)
+    endif()
+
+    # PRE_LINK so the files are inside the bundle before JUCE's post-build install copy
+    set(_vst3_sf_dir "$<GENEX_EVAL:$<TARGET_PROPERTY:MidiChordDetector_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>/Contents/Resources/SoundFonts")
+    add_custom_command(TARGET MidiChordDetector_VST3 PRE_LINK
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_vst3_sf_dir}"
+        COMMAND ${CMAKE_COMMAND} -E ${_copy_dir_cmd} "${CMAKE_CURRENT_SOURCE_DIR}/soundfonts" "${_vst3_sf_dir}"
+        VERBATIM)
+
+    if(APPLE)
+        set(_app_sf_dir "$<TARGET_BUNDLE_CONTENT_DIR:MidiChordDetector_Standalone>/Resources/SoundFonts")
+    else()
+        set(_app_sf_dir "$<TARGET_FILE_DIR:MidiChordDetector_Standalone>/SoundFonts")
+    endif()
+    add_custom_command(TARGET MidiChordDetector_Standalone POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_app_sf_dir}"
+        COMMAND ${CMAKE_COMMAND} -E ${_copy_dir_cmd} "${CMAKE_CURRENT_SOURCE_DIR}/soundfonts" "${_app_sf_dir}"
+        VERBATIM)
+else()
+    message(WARNING
+        "No SoundFonts found in soundfonts/. The built-in instrument will use its synthesized fallback sounds.\n"
+        "Run: powershell -ExecutionPolicy Bypass -File setup_soundfonts.ps1   (or ./build.sh on macOS/Linux)")
+endif()
 
 #===============================================================================
 # Standalone Application Target (for testing/debugging)
@@ -168,6 +232,9 @@ target_sources(MidiChordDetectorStandalone
     PRIVATE
         Source/standalone/Main.cpp
         Source/standalone/MainComponent.cpp
+        # Shared MIDI interpretation + snapshot-driven analysis
+        Source/midi/NoteStateTracker.cpp
+        Source/chord_detection/api/ChordAnalyzer.cpp
         # Chord detection modules
         Source/chord_detection/detector/ChordDetector.cpp
         Source/chord_detection/detector/ChordPatterns.cpp
@@ -210,3 +277,52 @@ target_include_directories(MidiChordDetectorStandalone
     PRIVATE
         Source
 )
+
+#===============================================================================
+# Plugin integration tests (JUCE-based; processor end-to-end, MIDI file loader,
+# state save/restore, editor construction). Off by default to keep plugin
+# builds fast:  cmake -B build -DMCD_BUILD_INTEGRATION_TESTS=ON
+#               cmake --build build --config Release --target MidiChordDetectorIntegrationTests
+#===============================================================================
+option(MCD_BUILD_INTEGRATION_TESTS "Build the JUCE-based plugin integration tests" OFF)
+
+if(MCD_BUILD_INTEGRATION_TESTS)
+    juce_add_console_app(MidiChordDetectorIntegrationTests
+        PRODUCT_NAME "MidiChordDetectorIntegrationTests")
+
+    target_sources(MidiChordDetectorIntegrationTests
+        PRIVATE
+            Source/tests/integration/PluginIntegrationTests.cpp
+            ${MCD_PLUGIN_SOURCES}
+    )
+
+    target_compile_definitions(MidiChordDetectorIntegrationTests
+        PRIVATE
+            JUCE_WEB_BROWSER=0
+            JUCE_USE_CURL=0
+            JUCE_DISPLAY_SPLASH_SCREEN=0
+            JUCE_REPORT_APP_USAGE=0
+            JUCE_MODAL_LOOPS_PERMITTED=1   # tests pump the message loop
+            # Plugin macros normally provided by juce_add_plugin
+            JucePlugin_Name="MIDI Chord Detector"
+            JucePlugin_WantsMidiInput=1
+            JucePlugin_ProducesMidiOutput=1
+            JucePlugin_IsMidiEffect=0
+            JucePlugin_IsSynth=1
+            MCD_DEV_SOUNDFONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/soundfonts"
+    )
+
+    target_link_libraries(MidiChordDetectorIntegrationTests
+        PRIVATE
+            BinaryData
+            juce::juce_audio_utils
+            juce::juce_audio_processors
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags
+    )
+
+    target_compile_features(MidiChordDetectorIntegrationTests PRIVATE cxx_std_17)
+    target_include_directories(MidiChordDetectorIntegrationTests PRIVATE Source)
+    mcd_link_sfizz(MidiChordDetectorIntegrationTests)
+endif()

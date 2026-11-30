@@ -2,225 +2,223 @@
 #include "PluginEditor.h"
 #include "Version.h"
 
+namespace {
+constexpr int kHeaderH = 84;
+constexpr int kPad = 16;
+}
+
 //==============================================================================
 MidiChordDetectorAudioProcessorEditor::MidiChordDetectorAudioProcessorEditor (MidiChordDetectorAudioProcessor& p)
-    : AudioProcessorEditor (&p), audioProcessor (p)
+    : AudioProcessorEditor (&p),
+      audioProcessor (p),
+      sourceBar_ (p),
+      sourcePanel_ (p),
+      soundPanel_ (p)
 {
-    // Wider window to comfortably display the full 88-key piano (52 white keys)
-    // 1800px → (1800-24) / 52 ≈ 34 px per white key
-    setSize (1800, 676);
+    setLookAndFeel (&lookAndFeel_);
+
+    for (auto* c : std::initializer_list<juce::Component*> { &chordDisplay_, &notation_, &history_, &keyboard_, &sourceBar_,
+                                                              &sourcesButton_, &soundButton_, &viewButton_ })
+        addAndMakeVisible (c);
+    addChildComponent (sourcePanel_);
+    addChildComponent (soundPanel_);
+    addChildComponent (help_);
+
+    sourcesButton_.setTooltip ("Keyboard, MIDI file and channel settings");
+    soundButton_.setTooltip ("Built-in instrument: on/off, sound, volume");
+    viewButton_.setTooltip ("Show or hide the staff, keyboard and recent chords");
+    sourcesButton_.onClick = [this] { setDrawer (drawer_ == Drawer::Sources ? Drawer::None : Drawer::Sources); };
+    soundButton_.onClick   = [this] { setDrawer (drawer_ == Drawer::Sound ? Drawer::None : Drawer::Sound); };
+    viewButton_.onClick    = [this] { showViewMenu(); };
+
+    sourceBar_.onHelp = [this] { help_.setVisible (true); help_.toFront (false); };
+    sourceBar_.onOpenSources = [this] { setDrawer (Drawer::Sources); };
+    help_.onClose = [this] { help_.setVisible (false); };
+
+    updateHeaderButtons();
+
     setResizable (true, true);
-    setResizeLimits (1500, 546, 2560, 1400);
-    
-    // Add sub-components
-    addAndMakeVisible(chordDisplay_);
-    addAndMakeVisible(notation_);
-    addAndMakeVisible(playedNotes_);
-    
-    // Add piano keyboard (full, beautiful 5-octave range)
-    pianoKeyboard_.setKeyRange(21, 108);  // A0 to C8 (full 88-key piano)
-    addAndMakeVisible(pianoKeyboard_);
-    
-    // Setup toggle buttons
-    addAndMakeVisible(keyboardToggle_);
-    addAndMakeVisible(notationToggle_);
-    addAndMakeVisible(playedNotesToggle_);
-    
-#if defined(DEVELOPER_DEBUG_MODE) && (DEVELOPER_DEBUG_MODE == 1)
-    debugToggle_.setButtonText("DEBUG");
-#else
-    debugToggle_.setButtonText("INFO");
-#endif
-    addAndMakeVisible(debugToggle_);
-    
-    // Configure buttons in synth-style
-    styleToggle(keyboardToggle_, showKeyboard_);
-    styleToggle(notationToggle_, showNotation_);
-    styleToggle(playedNotesToggle_, showPlayedNotes_);
-    styleToggle(debugToggle_, showDebugPanel_);
-    
-    // Button Click Listeners (modular toggle system)
-    keyboardToggle_.onClick = [this] {
-        showKeyboard_ = !showKeyboard_;
-        styleToggle(keyboardToggle_, showKeyboard_);
-        resized();
-        repaint();
-    };
-    
-    notationToggle_.onClick = [this] {
-        showNotation_ = !showNotation_;
-        styleToggle(notationToggle_, showNotation_);
-        resized();
-        repaint();
-    };
-    
-    playedNotesToggle_.onClick = [this] {
-        showPlayedNotes_ = !showPlayedNotes_;
-        styleToggle(playedNotesToggle_, showPlayedNotes_);
-        resized();
-        repaint();
-    };
-    
-    debugToggle_.onClick = [this] {
-        showDebugPanel_ = !showDebugPanel_;
-        chordDisplay_.setDebugMode(showDebugPanel_);
-        styleToggle(debugToggle_, showDebugPanel_);
-        resized();
-        repaint();
-    };
-    
-    // Start timer for UI updates (30 Hz)
-    startTimerHz(30);
+    setResizeLimits (1000, 600, 2560, 1440);
+    setSize (1280, 780);
+
+    startTimerHz (30);
 }
 
 MidiChordDetectorAudioProcessorEditor::~MidiChordDetectorAudioProcessorEditor()
 {
     stopTimer();
+    setLookAndFeel (nullptr);
+}
+
+//==============================================================================
+void MidiChordDetectorAudioProcessorEditor::setDrawer (Drawer d)
+{
+    drawer_ = d;
+    updateHeaderButtons();
+    resized();
+    repaint();
+}
+
+void MidiChordDetectorAudioProcessorEditor::updateHeaderButtons()
+{
+    sourcesButton_.setToggleState (drawer_ == Drawer::Sources, juce::dontSendNotification);
+    soundButton_.setToggleState (drawer_ == Drawer::Sound, juce::dontSendNotification);
+}
+
+void MidiChordDetectorAudioProcessorEditor::showViewMenu()
+{
+    juce::PopupMenu m;
+    m.addItem (1, "Staff", true, showStaff_);
+    m.addItem (2, "Keyboard", true, showKeyboard_);
+    m.addItem (3, "Recent chords", true, showHistory_);
+    m.addSeparator();
+    m.addItem (4, "Detection details", true, showDetails_);
+    m.addItem (5, "Clear recent chords");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (viewButton_),
+                     [safe = juce::Component::SafePointer<MidiChordDetectorAudioProcessorEditor> (this)] (int r) {
+                         if (safe == nullptr || r == 0) return;
+                         auto& e = *safe;
+                         switch (r)
+                         {
+                             case 1: e.showStaff_ = ! e.showStaff_; break;
+                             case 2: e.showKeyboard_ = ! e.showKeyboard_; break;
+                             case 3: e.showHistory_ = ! e.showHistory_; break;
+                             case 4: e.showDetails_ = ! e.showDetails_; e.chordDisplay_.setDebugMode (e.showDetails_); break;
+                             case 5: e.history_.clear(); break;
+                             default: break;
+                         }
+                         e.resized();
+                     });
 }
 
 //==============================================================================
 void MidiChordDetectorAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    // Matte charcoal workstation background
-    g.fillAll(juce::Colour(0xff121317));
-    
-    // Title bar area background
-    g.setColour(juce::Colour(0xff181b24));
-    g.fillRect(0, 0, getWidth(), 45);
-    
-    // Separator line
-    g.setColour(juce::Colour(0xff252833));
-    g.drawLine(0.0f, 45.0f, static_cast<float>(getWidth()), 45.0f, 1.5f);
-    
-    // Title text
-    g.setColour(juce::Colours::white);
-    auto titleFont = juce::Font(juce::FontOptions().withHeight(14.0f)).boldened();
-    g.setFont(titleFont);
-    g.drawText("CHORD DETECTOR", 15, 0, 150, 45, juce::Justification::centredLeft);
-    
-    // Version label next to title
-    g.setColour(juce::Colour(0xff5c6273));
-    g.setFont(juce::Font(juce::FontOptions().withHeight(11.0f)));
-    juce::String verStr = juce::String("v") + MidiChordDetector::Version::VERSION_STRING 
-                          + " | By " + MidiChordDetector::Version::AUTHOR_NAME 
-                          + " | DAW MIDI PLUGIN";
-    g.drawText(verStr, 155, 0, 400, 45, juce::Justification::centredLeft);
+    g.fillAll (Theme::stage);
+
+    // Header band
+    auto header = getLocalBounds().removeFromTop (kHeaderH);
+    g.setColour (Theme::surface.withAlpha (0.55f));
+    g.fillRect (header);
+    g.setColour (Theme::line);
+    g.fillRect (header.removeFromBottom (1));
+
+    auto title = getLocalBounds().removeFromTop (kHeaderH).reduced (kPad + 4, 0).removeFromLeft (210);
+    g.setColour (Theme::ink);
+    g.setFont (Theme::serif (24.0f, true));
+    g.drawText ("Chord Detector", title.withTrimmedTop (16).withHeight (30), juce::Justification::centredLeft);
+    g.setColour (Theme::faint);
+    g.setFont (Theme::sans (11.5f));
+    g.drawText (juce::String ("v") + MidiChordDetector::Version::VERSION_STRING + "  " + juce::String::fromUTF8 ("\xc2\xb7")
+                    + "  " + MidiChordDetector::Version::AUTHOR_NAME,
+                title.withTrimmedTop (48).withHeight (18), juce::Justification::centredLeft);
 }
 
 void MidiChordDetectorAudioProcessorEditor::resized()
 {
     auto bounds = getLocalBounds();
-    
-    // Top Title/Toolbar Area
-    auto topArea = bounds.removeFromTop(45);
-    
-    // Position toolbar buttons on the right side of topArea
-    int buttonWidth = 110;
-    int buttonHeight = 26;
-    int padding = 8;
-    
-    auto btnArea = topArea.removeFromRight(480).reduced(0, (topArea.getHeight() - buttonHeight) / 2);
-    debugToggle_.setBounds(btnArea.removeFromRight(buttonWidth).reduced(padding / 2, 0));
-    playedNotesToggle_.setBounds(btnArea.removeFromRight(buttonWidth).reduced(padding / 2, 0));
-    notationToggle_.setBounds(btnArea.removeFromRight(buttonWidth).reduced(padding / 2, 0));
-    keyboardToggle_.setBounds(btnArea.removeFromRight(buttonWidth).reduced(padding / 2, 0));
-    
-    // Apply layout boundaries with clean padding
-    bounds.reduce(12, 10);
-    
-    // 1. Keyboard Component (bottom slot)
+    help_.setBounds (bounds);
+
+    // Header
+    auto header = bounds.removeFromTop (kHeaderH).reduced (kPad, 12);
+    header.removeFromLeft (214);
+    const bool wide = getWidth() >= 1200;
+    const int bw = wide ? 96 : 80;
+    auto buttons = header.removeFromRight (bw * 3 + 16).withHeight (34).withY (header.getY() + 2);
+    viewButton_.setBounds (buttons.removeFromRight (bw - 12));
+    buttons.removeFromRight (8);
+    soundButton_.setBounds (buttons.removeFromRight (bw));
+    buttons.removeFromRight (8);
+    sourcesButton_.setBounds (buttons);
+    header.removeFromRight (20);
+    sourceBar_.setBounds (header);
+
+    bounds.reduce (kPad, kPad);
+
+    // Drawer
+    sourcePanel_.setVisible (drawer_ == Drawer::Sources);
+    soundPanel_.setVisible (drawer_ == Drawer::Sound);
+    if (drawer_ == Drawer::Sources)
+    {
+        sourcePanel_.setBounds (bounds.removeFromTop (MidiSourcePanelComponent::kPreferredHeight));
+        bounds.removeFromTop (12);
+    }
+    else if (drawer_ == Drawer::Sound)
+    {
+        soundPanel_.setBounds (bounds.removeFromTop (SoundPanelComponent::kPreferredHeight));
+        bounds.removeFromTop (12);
+    }
+
+    // When space is tight (small window or open drawer) the chord keeps priority:
+    // the keyboard shrinks and the recent-chords strip steps aside.
+    const bool tight = bounds.getHeight() < 520;
+
+    // Keyboard
+    keyboard_.setVisible (showKeyboard_);
     if (showKeyboard_)
     {
-        auto keyboardArea = bounds.removeFromBottom(115);
-        pianoKeyboard_.setBounds(keyboardArea);
-        pianoKeyboard_.setVisible(true);
-        bounds.removeFromBottom(10); // Spacing
+        const int kh = tight ? juce::jlimit (64, 110, bounds.getHeight() / 5)
+                             : juce::jlimit (90, 150, bounds.getHeight() / 4);
+        keyboard_.setBounds (bounds.removeFromBottom (kh));
+        bounds.removeFromBottom (12);
     }
-    else
+
+    // Recent chords
+    history_.setVisible (showHistory_ && ! tight);
+    if (showHistory_ && ! tight)
     {
-        pianoKeyboard_.setVisible(false);
+        history_.setBounds (bounds.removeFromBottom (62));
+        bounds.removeFromBottom (12);
     }
-    
-    // 2. Played Notes Monitor (bottom center slot)
-    if (showPlayedNotes_)
+
+    // Chord + staff
+    notation_.setVisible (showStaff_);
+    if (showStaff_)
     {
-        auto monitorArea = bounds.removeFromBottom(48);
-        playedNotes_.setBounds(monitorArea);
-        playedNotes_.setVisible(true);
-        bounds.removeFromBottom(10); // Spacing
+        notation_.setBounds (bounds.removeFromRight (juce::jlimit (300, 520, (int) (bounds.getWidth() * 0.38f))));
+        bounds.removeFromRight (12);
     }
-    else
-    {
-        playedNotes_.setVisible(false);
-    }
-    
-    // 3. Middle split: Notation Panel takes up right side of slot, ChordDisplay takes left
-    if (showNotation_)
-    {
-        auto notationWidth = bounds.getWidth() * 0.44f;
-        auto notationArea = bounds.removeFromRight(static_cast<int>(notationWidth));
-        notation_.setBounds(notationArea);
-        notation_.setVisible(true);
-        bounds.removeFromRight(10); // Spacing
-    }
-    else
-    {
-        notation_.setVisible(false);
-    }
-    
-    // Chord display takes remaining space!
-    chordDisplay_.setBounds(bounds);
+    chordDisplay_.setBounds (bounds);
 }
 
+//==============================================================================
+bool MidiChordDetectorAudioProcessorEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (MidiSourcePanelComponent::isMidiFile (f))
+            return true;
+    return false;
+}
+
+void MidiChordDetectorAudioProcessorEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    for (const auto& f : files)
+        if (MidiSourcePanelComponent::isMidiFile (f))
+        {
+            sourcePanel_.loadFile (juce::File (f));
+            return;
+        }
+}
+
+//==============================================================================
 void MidiChordDetectorAudioProcessorEditor::timerCallback()
 {
-    // Always read the latest chord state from processor
+    // Chord analysis runs here (message thread), driven by the note state
+    // published from the audio thread.
     auto chord = audioProcessor.getCurrentChord();
-    chordDisplay_.setChord(chord);
-    
-    // Check MIDI activity
-    bool hasMidi = audioProcessor.hasMidiActivity();
-    chordDisplay_.setMidiActivity(hasMidi);
-    
-    // Update active notes for components
-    auto currentNotes = audioProcessor.getCurrentNotes();
-    
-    // Feed notes to child sub-components
-    notation_.setNotes(currentNotes);
-    playedNotes_.setNotes(currentNotes);
-    
-    // Set keyboard view keys
-    static std::vector<int> previousNotes;
-    if (currentNotes != previousNotes)
-    {
-        pianoKeyboard_.clearAllKeys();
-        for (int note : currentNotes)
-        {
-            pianoKeyboard_.setKeyState(note, true);
-        }
-        previousNotes = currentNotes;
-    }
-}
+    const auto notes = audioProcessor.getCurrentNotes();
+    chordDisplay_.setMidiActivity (audioProcessor.hasMidiActivity());
 
-void MidiChordDetectorAudioProcessorEditor::styleToggle (juce::TextButton& button, bool active)
-{
-    button.setClickingTogglesState(false);
-    
-    // Softer, premium DAW console contrast matching Cubase dark design language
-    if (active)
+    if (chord != shownChord_ || notes != shownNotes_)
     {
-        // Polished slate-cyan button background
-        button.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff162a33)); 
-        button.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff00d4ff));
-        button.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff00d4ff));
-        button.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff00d4ff));
+        shownChord_ = chord;
+        shownNotes_ = notes;
+        chordDisplay_.setChord (chord);
+        chordDisplay_.setNotes (notes);
+        notation_.setNotes (notes);
+        notation_.setChord (chord);
+        keyboard_.setState (notes, chord);
     }
-    else
-    {
-        // Smooth charcoal workstation background
-        button.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1e2129));
-        button.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff8c90a1));
-        button.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff8c90a1));
-        button.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff2e3340));
-    }
+
+    history_.tick (chord != nullptr ? juce::String::fromUTF8 (chord->chordName.c_str()) : juce::String());
 }

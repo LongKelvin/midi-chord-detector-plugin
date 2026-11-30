@@ -18,7 +18,10 @@ MIDI Chord Detector analyzes incoming MIDI notes and identifies chords in real-t
 - Slash chord notation for inversions
 - Sustain pedal support
 - Zero latency MIDI pass-through
-- Toggleable panels: Keyboard, Notation (grand staff), Active Notes Monitor
+- Optional built-in instrument: SoundFont (.sf2) and SFZ (.sfz, via sfizz) player with bundled Grand, Upright and Electric Pianos (incl. Salamander Grand and CP80/Wurlitzer/Pianet SFZ), plus your own .sf2/.sfz files
+- MIDI file player with track selection, loop and DAW-tempo sync
+- Detect from DAW MIDI, a MIDI device, a MIDI file, or all of them
+- Musician-first UI: lead-sheet chord symbol, notes coloured by chord function (root / 3rd / 5th / 7th / extension) on note chips, grand staff and keyboard, a strip of recently played chords, and a "Listening to" bar with a live activity light per MIDI source
 
 **Note:** This is a **VST3 Instrument** (not MIDI FX) for compatibility with Cubase AI/Elements and other DAWs.
 
@@ -31,6 +34,10 @@ MIDI Chord Detector analyzes incoming MIDI notes and identifies chords in real-t
 - **Real-Time Safe** - No allocations in audio thread, zero latency
 - **Sustain Pedal** - Respects CC64 for natural playing
 - **MIDI Pass-Through** - Forwards MIDI to downstream instruments
+- **Built-in Instrument (SoundFont + SFZ)** - Plays MIDI through SoundFont 2 (`.sf2`) files and SFZ instruments (`.sfz` + WAV/FLAC, played by the sfizz library with disk streaming). Ships with free libraries: YDP Grand, Upright Piano KW and FM Electric Piano (SF2, FreePats) plus Salamander Grand Piano and Greg Sullivan's CP80 / Wurlitzer EP200 / Pianet T (SFZ). Load your own `.sf2`/`.sfz` (button or drag & drop) and pick presets / instruments. Eight synthesized piano/EP sounds are included and act as fallback. Off by default; host-automatable; sounds are exposed as host programs
+- **MIDI File Monitoring** - Load (or drag & drop) a `.mid` file, pick a track, play/loop it or follow the DAW transport; its notes go through the same chord detection
+- **MIDI Sources** - Choose what drives detection (DAW / MIDI file / MIDI device / all) and filter by MIDI channel; optionally open a MIDI input device directly from the plugin
+- **Standalone App** - The plugin also builds as a standalone application with audio/MIDI device settings
 
 ### Supported Chord Types
 
@@ -59,6 +66,17 @@ MIDI Chord Detector analyzes incoming MIDI notes and identifies chords in real-t
 2. **Route MIDI** - Connect MIDI output to a sound-generating instrument
 3. **Play** - Chord names display in real-time as you play
 
+### Getting MIDI in (Cubase)
+
+A plugin can only read the MIDI its host sends to it - it cannot look inside other tracks. The **Listening to** bar shows a light per source that flashes whenever MIDI arrives, and **How to connect** in the plugin repeats these steps.
+
+- **Play live:** record-enable the track that feeds MIDI Chord Detector. To hear your piano and see chords at once, record-enable both tracks - Cubase sends the keyboard to every record-enabled track.
+- **Follow another track (e.g. a recorded piano part):**
+  - Cubase Pro / Artist: on the piano's MIDI track, add a **MIDI Send** to MIDI Chord Detector.
+  - Any Cubase: set the piano MIDI track's output to MIDI Chord Detector, then add a MIDI track with input *MIDI Chord Detector* and output your piano instrument (monitor on). Chord Detector passes MIDI through unchanged.
+  - Routing an *instrument's* MIDI output does not work: most instruments (pianos, samplers) produce no MIDI output.
+- **Without the DAW:** choose **Keyboard** and pick your MIDI device in **Sources**, or choose **MIDI file**.
+
 **Tested with:** Cubase AI 13  
 **Should work with:** FL Studio, Reaper, Studio One, Ableton Live, Logic Pro (via bridging)
 
@@ -74,6 +92,7 @@ MIDI Chord Detector analyzes incoming MIDI notes and identifies chords in real-t
 .\build.ps1
 # Plugin will be in: build\MidiChordDetector_artefacts\Release\VST3\
 ```
+`build.ps1` also fetches sfizz (SFZ player, into `Resources/sfizz`) and runs `setup_soundfonts.ps1`, which downloads the default SoundFonts (~210 MB) and SFZ libraries (~730 MB; skip with `setup_soundfonts.ps1 -SkipSfz`) into `soundfonts/`; CMake copies them into the VST3 bundle (`Contents/Resources/SoundFonts`). Without them the plugin still works and plays its synthesized fallback sounds. Extra `.sf2`/`.sfz` files can be put in `%APPDATA%\MidiChordDetector\SoundFonts` or loaded from the plugin UI.
 
 **From Source (macOS / Linux):**
 ```bash
@@ -94,7 +113,9 @@ See [Docs/Build-macOS.md](Docs/Build-macOS.md) for full details and troubleshoot
 - **Sus chord ambiguity** - Csus2 vs Gsus4 without context
 - **Sparse voicings** - May misidentify incomplete voicings without harmonic context
 - **Platform** - Windows and macOS supported; primarily tested with Cubase (Windows) and Ableton Live (macOS)
-- **No user settings** - Engine parameters are hard-coded
+- **Detection settings** - Slash-chord mode and minimum note count are not yet exposed in the UI
+- **Built-in instrument** - SF2: modulators other than the velocity defaults are ignored and SF3 (compressed) SoundFonts are not supported; SFZ: whatever sfizz 1.2.3 supports (most of SFZ v2); no pitch bend or half-pedaling for the synthesized sounds
+- **Direct MIDI device input** - Some Windows MIDI drivers are single-client, so a device already used by the DAW may not open from the plugin
 
 ## Troubleshooting
 

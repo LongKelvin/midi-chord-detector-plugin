@@ -111,3 +111,6 @@ desktop.ini
 *.tmp
 *.temp
 *~
+
+# Default SoundFonts (downloaded by setup_soundfonts.ps1 / build.sh)
+soundfonts/

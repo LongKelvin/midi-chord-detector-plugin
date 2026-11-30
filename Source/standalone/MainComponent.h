@@ -16,9 +16,10 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_extra/juce_gui_extra.h>
-#include "../chord_detection/api/JuceChordDetector.h"
+#include "../chord_detection/api/ChordAnalyzer.h"
+#include "../midi/NoteStatePublisher.h"
+#include "../midi/NoteStateTracker.h"
 #include "../ui/PianoKeyboardView.h"
-#include <bitset>
 
 //==============================================================================
 class MainComponent : public juce::Component,
@@ -53,9 +54,13 @@ private:
     
     //==============================================================================
     // Core engine - using new pattern-based detection
-    ChordDetection::JuceChordDetector chordDetector;
-    std::shared_ptr<ChordDetection::ChordCandidate> currentChord;
-    std::atomic<bool> chordUpdated { false };
+    // Shared pipeline (same classes as the plugin):
+    //   MIDI thread:    noteTracker_ → notePublisher_
+    //   message thread: notePublisher_ → analyzer_ → UI
+    Midi::NoteStateTracker noteTracker_;          // MIDI callback thread only (reset while device is closed)
+    Midi::NoteStatePublisher notePublisher_;
+    ChordDetection::ChordAnalyzer analyzer_;      // message thread only
+    uint32_t analyzedVersion_ = ~0u;
     
     // MIDI
     std::unique_ptr<juce::MidiInput> midiInput;
@@ -63,8 +68,6 @@ private:
     juce::Array<juce::MidiDeviceInfo> midiDevices;
     int currentDeviceIndex = -1;
     
-    // Thread safety — one lock covers both detector and currentChord
-    juce::CriticalSection midiLock;
     
     //==============================================================================
     // UI Components
@@ -109,9 +112,6 @@ private:
     bool isLoggingEnabled = true;
     bool isMidiLoggingEnabled = true;
 
-    // Sustain pedal — MIDI-thread only (always accessed under midiLock)
-    bool sustainPedalDown_ = false;
-    std::bitset<128> sustainedNotes_;
     
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

@@ -1,389 +1,200 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
-#include "../chord_detection/detector/NoteUtils.h"
-#include <vector>
+#include <BinaryData.h>
+#include "Theme.h"
 #include <algorithm>
-#include <cmath>
+#include <map>
+#include <memory>
+#include <vector>
 
+/**
+ * NotationComponent — the sounding notes on a grand staff, engraved with the
+ * Bravura SMuFL font.
+ *
+ * Notes from middle C up go on the treble staff, the rest on the bass staff.
+ * Noteheads are coloured by chord function (same colours as the note chips and
+ * keyboard). Seconds are displaced to the right, accidentals are stacked in
+ * columns, and notes far outside the staff are written an octave closer with
+ * an 8va / 8vb mark.
+ */
 class NotationComponent : public juce::Component
 {
 public:
     NotationComponent()
     {
-        addAndMakeVisible(labelsToggle_);
-        labelsToggle_.setButtonText("LABELS: ON");
-        styleToggleButton();
-        labelsToggle_.onClick = [this]
+        setOpaque (false);
+        bravura_ = juce::Typeface::createSystemTypefaceFor (BinaryData::Bravura_otf, BinaryData::Bravura_otfSize);
+    }
+
+    void setNotes (const std::vector<int>& notes)
+    {
+        if (notes == notes_) return;
+        notes_ = notes;
+        repaint();
+    }
+
+    void setChord (const std::shared_ptr<ChordDetection::ChordCandidate>& chord)
+    {
+        if (chord == chord_) return;
+        chord_ = chord;
+        repaint();
+    }
+
+    /** Kept for API compatibility; the chord symbol is shown by ChordDisplayComponent. */
+    void setChordName (const juce::String&) {}
+
+    void paint (juce::Graphics& g) override
+    {
+        auto bounds = getLocalBounds().toFloat();
+        Theme::fillCard (g, bounds, 14.0f);
+        auto inner = bounds.reduced (18.0f, 14.0f);
+        Theme::drawEyebrow (g, "Staff", inner.removeFromTop (18.0f).toNearestInt());
+
+        // 20 staff spaces tall: 4 ledger spaces above, treble, 4 between, bass, 4 below (+ margin)
+        const float sp = juce::jlimit (5.0f, 13.0f, inner.getHeight() / 21.0f);
+        const float staffW = juce::jmin (inner.getWidth(), sp * 26.0f);
+        const float left = inner.getCentreX() - staffW * 0.5f;
+        const float top = inner.getCentreY() - sp * 10.0f;
+        const float trebleBottom = top + sp * 8.0f;    // E4 line
+        const float bassBottom = top + sp * 16.0f;     // G2 line
+
+        // Staff lines
+        g.setColour (Theme::muted.withAlpha (0.55f));
+        for (int i = 0; i < 5; ++i)
         {
-            showLabels_ = !showLabels_;
-            labelsToggle_.setButtonText(showLabels_ ? "LABELS: ON" : "LABELS: OFF");
-            styleToggleButton();
-            repaint();
-        };
-    }
-
-    ~NotationComponent() override = default;
-
-    void setNotes(const std::vector<int>& notes)
-    {
-        if (notes_ != notes) { notes_ = notes; repaint(); }
-    }
-
-    void setChordName(const juce::String& name)
-    {
-        if (chordName_ != name) { chordName_ = name; repaint(); }
-    }
-
-    void resized() override
-    {
-        labelsToggle_.setBounds(getWidth() - 100, 8, 88, 22);
-    }
-
-    void paint(juce::Graphics& g) override
-    {
-        const float W = static_cast<float>(getWidth());
-        const float H = static_cast<float>(getHeight());
-
-        const juce::Colour bgBase  (0xff141722);
-        const juce::Colour panelBg (0xff1e2230);
-        const juce::Colour staffCol(0xff4a5568);
-        const juce::Colour ink     (0xffffffff);
-        const juce::Colour cyanAcc (0xff00ccdd);
-
-        // ── 1. Chrome background + header ────────────────────────────────────
-        g.fillAll(bgBase);
-        g.setColour(staffCol);
-        g.setFont(juce::Font(juce::FontOptions().withHeight(10.5f)).boldened());
-        g.drawText("NOTATION", 14, 10, 100, 14, juce::Justification::left, true);
-
-        // ── 2. Panel ──────────────────────────────────────────────────────────
-        const float panelX = 10.0f;
-        const float panelY = 30.0f;
-        const float panelW = W - 20.0f;
-        const float panelH = H - 40.0f;
-
-        g.setColour(panelBg);
-        g.fillRoundedRectangle(panelX, panelY, panelW, panelH, 5.0f);
-        g.setColour(juce::Colour(0xff2a3040));
-        g.drawRoundedRectangle(panelX, panelY, panelW, panelH, 5.0f, 1.0f);
-
-        // ── 3. Grand staff geometry (always computed) ─────────────────────────
-        // topPad: space inside panel above treble top line (chord name + breathing)
-        const float topPad    = 22.0f;
-        const float botPad    = 14.0f;
-        const float availH    = panelH - topPad - botPad;
-        const float S         = juce::jlimit(8.0f, 14.0f, availH / 12.0f);
-        const float stepH     = S * 0.5f;
-
-        // trebleBotY = E4 (bottom treble line)   bassTopY = A3 (top bass line)
-        // Traditional grand staff gap = 2.5S  (Middle C sits ~1S below trebleBotY)
-        const float trebleBotY = panelY + topPad + 4.0f * S;
-        const float trebleTopY = trebleBotY - 4.0f * S;
-        const float bassTopY   = trebleBotY + 2.5f * S;
-        const float bassBotY   = bassTopY   + 4.0f * S;
-
-        // Horizontal layout — staff spans full panel width minus margins
-        const float clefW      = S * 2.8f;
-        const float hPad       = S * 0.9f;
-        const float staffLeft  = panelX + hPad;
-        const float staffRight = panelX + panelW - hPad - (showLabels_ ? S * 4.5f : S * 0.5f);
-        const float noteBaseX  = staffLeft + clefW + S * 0.6f;
-        const float noteW      = S * 1.3f;
-        const float lineThk    = juce::jmax(0.8f, S * 0.10f);
-
-        // ── 4. Staff lines (always drawn) ─────────────────────────────────────
-        g.setColour(staffCol);
-        for (int i = 0; i <= 4; ++i)
-        {
-            g.drawLine(staffLeft, trebleBotY - i * S, staffRight, trebleBotY - i * S, lineThk);
-            g.drawLine(staffLeft, bassTopY   + i * S, staffRight, bassTopY   + i * S, lineThk);
+            g.fillRect (left, trebleBottom - sp * (float) i - 0.6f, staffW, 1.2f);
+            g.fillRect (left, bassBottom - sp * (float) i - 0.6f, staffW, 1.2f);
         }
-        // Opening barline spans both staves
-        g.drawLine(staffLeft,              trebleTopY, staffLeft,              bassBotY, lineThk * 1.3f);
-        // Closing double barline
-        g.drawLine(staffRight,             trebleTopY, staffRight,             bassBotY, lineThk * 0.9f);
-        g.drawLine(staffRight + S * 0.28f, trebleTopY, staffRight + S * 0.28f, bassBotY, lineThk * 2.8f);
+        g.fillRect (left, trebleBottom - sp * 4.0f, 1.4f, bassBottom - (trebleBottom - sp * 4.0f));
+        g.fillRect (left + staffW - 1.4f, trebleBottom - sp * 4.0f, 1.4f, bassBottom - (trebleBottom - sp * 4.0f));
 
-        // Piano brace
-        g.setColour(ink);
-        drawVectorBrace(g, staffLeft - S * 0.25f, trebleTopY, bassBotY, S);
+        const auto music = juce::Font (juce::FontOptions (bravura_).withPointHeight (sp * 4.0f));
+        auto glyph = [&] (juce::juce_wchar c, float x, float y, juce::Colour col) {
+            g.setColour (col);
+            g.setFont (music);
+            g.drawSingleLineText (juce::String::charToString (c), juce::roundToInt (x), juce::roundToInt (y));
+        };
 
-        // ── 5. Clef glyphs (always drawn) ─────────────────────────────────────
-        g.setColour(staffCol.brighter(0.5f));
-        // Treble clef — render rect anchored so G4 line sits at ~35% of glyph height
-        g.setFont(juce::Font(juce::FontOptions().withHeight(S * 4.6f)));
-        g.drawText(juce::String::charToString(0x1D11E),
-                   juce::roundToInt(staffLeft + S * 0.1f),
-                   juce::roundToInt(trebleBotY - S * 3.0f),
-                   juce::roundToInt(S * 2.8f),
-                   juce::roundToInt(S * 6.0f),
-                   juce::Justification::centredLeft, false);
-        // Bass clef — anchored to F3 line (bassTopY + S)
-        g.setFont(juce::Font(juce::FontOptions().withHeight(S * 3.0f)));
-        g.drawText(juce::String::charToString(0x1D122),
-                   juce::roundToInt(staffLeft + S * 0.15f),
-                   juce::roundToInt(bassTopY  - S * 0.3f),
-                   juce::roundToInt(S * 2.8f),
-                   juce::roundToInt(S * 2.8f),
-                   juce::Justification::centredLeft, false);
+        // Brace and clefs
+        g.setColour (Theme::muted);   // brace spans both staves: em = 16 spaces
+        g.setFont (juce::Font (juce::FontOptions (bravura_).withPointHeight (sp * 16.0f)));
+        g.drawSingleLineText (juce::String::charToString (0xE000), juce::roundToInt (left - sp * 1.4f), juce::roundToInt (bassBottom));
+        glyph (0xE050, left + sp * 0.8f, trebleBottom - sp, Theme::ink.withAlpha (0.85f));        // G clef on G4 line
+        glyph (0xE062, left + sp * 0.8f, bassBottom - sp * 3.0f, Theme::ink.withAlpha (0.85f));   // F clef on F3 line
 
-        // ── 6. Empty state hint (staff is already visible) ────────────────────
         if (notes_.empty())
         {
-            const float midY = (trebleBotY + bassTopY) * 0.5f;
-            g.setColour(staffCol.withAlpha(0.45f));
-            g.setFont(juce::Font(juce::FontOptions().withHeight(10.5f)));
-            g.drawText("Play MIDI notes",
-                       juce::roundToInt(noteBaseX),
-                       juce::roundToInt(midY - 9.0f),
-                       juce::roundToInt(staffRight - noteBaseX),
-                       18, juce::Justification::centred, true);
+            g.setColour (Theme::faint);
+            g.setFont (Theme::sans (13.0f));
+            g.drawText ("Notes you play appear here", juce::Rectangle<float> (left, bassBottom + sp * 1.5f, staffW, sp * 2.5f),
+                        juce::Justification::centred);
             return;
         }
 
-        // ── 7. Build note render list ─────────────────────────────────────────
-        struct RenderNote {
-            int  midiNote, renderStep;
-            bool isSharp, isFlat, hasAcc, needs8va, needs8vb;
-            float x, y, accX;
+        // ---- lay out notes
+        const bool flats = Theme::prefersFlats (chord_);
+        const auto roles = Theme::rolesFor (notes_, chord_);
+        struct Head { int note, step, acc; bool treble; int ottava; Theme::Fn fn; float x = 0; int accCol = 0; };
+        std::vector<Head> heads;
+        for (const auto& r : roles)
+        {
+            Head h { r.note, 0, 0, r.note >= 60, 0, r.fn };
+            int n = r.note;
+            if (h.treble && n > 93) { n -= 12; h.ottava = 1; }      // above A6
+            if (! h.treble && n < 29) { n += 12; h.ottava = -1; }   // below F1
+            spell (n, flats, h.step, h.acc);
+            heads.push_back (h);
+        }
+
+        const float headW = sp * 1.75f;
+        const float chordX = left + staffW * 0.5f;
+
+        auto yOf = [&] (const Head& h) {
+            return h.treble ? trebleBottom - (float) (h.step - 30) * sp * 0.5f
+                            : bassBottom - (float) (h.step - 18) * sp * 0.5f;
         };
 
-        std::vector<RenderNote> rNotes;
-        for (int note : notes_)
+        // Seconds: within one staff, a note one step above its neighbour moves to the right
+        for (int staff = 0; staff < 2; ++staff)
         {
-            RenderNote rn;
-            rn.midiNote   = note;
-            rn.renderStep = getWhiteKeyStep(note);
-
-            const int  pc         = note % 12;
-            const bool preferFlat = (pc == 10 || pc == 3 || pc == 8);
-            const bool isBlack    = (pc == 1  || pc == 3 || pc == 6 || pc == 8 || pc == 10);
-            rn.isSharp  = isBlack && !preferFlat;
-            rn.isFlat   = isBlack &&  preferFlat;
-            rn.hasAcc   = rn.isSharp || rn.isFlat;
-            rn.needs8va = rn.needs8vb = false;
-
-            while (rn.renderStep >=  13) { rn.renderStep -= 7; rn.needs8va = true; }
-            while (rn.renderStep <= -13) { rn.renderStep += 7; rn.needs8vb = true; }
-
-            rn.y = (rn.renderStep >= 0)
-                 ? trebleBotY - static_cast<float>(rn.renderStep - 2) * stepH
-                 : bassTopY   - static_cast<float>(rn.renderStep + 2) * stepH;
-
-            rNotes.push_back(rn);
-        }
-
-        std::sort(rNotes.begin(), rNotes.end(),
-                  [](const auto& a, const auto& b) { return a.midiNote < b.midiNote; });
-
-        // ── 8. Horizontal stagger for adjacent intervals ───────────────────────
-        for (size_t i = 0; i < rNotes.size(); ++i)
-        {
-            const float xOff = (i > 0 && std::abs(rNotes[i].y - rNotes[i-1].y) < S * 0.9f)
-                               ? noteW + S * 0.15f : 0.0f;
-            rNotes[i].x    = noteBaseX + xOff;
-            rNotes[i].accX = noteBaseX + xOff - S * 1.3f;
-            if (i > 0 && rNotes[i].hasAcc && rNotes[i-1].hasAcc
-                && std::abs(rNotes[i].y - rNotes[i-1].y) < S * 2.2f)
-                rNotes[i].accX -= S * 0.9f;
-        }
-
-        // ── 9. Chord name (above treble top, inside panel) ────────────────────
-        if (chordName_.isNotEmpty())
-        {
-            const float nameSz = juce::jmax(11.0f, S * 1.05f);
-            g.setColour(ink);
-            g.setFont(juce::Font(juce::FontOptions().withHeight(nameSz)).boldened());
-            g.drawText(chordName_,
-                       juce::roundToInt(noteBaseX - S * 0.5f),
-                       juce::roundToInt(panelY + 5.0f),
-                       juce::roundToInt(panelW * 0.7f),
-                       juce::roundToInt(nameSz + 4.0f),
-                       juce::Justification::centredLeft, false);
-        }
-
-        // ── 10. 8va / 8vb bracket bounds ──────────────────────────────────────
-        float min8vaX = 1e6f, max8vaX = -1e6f, min8vaY = 1e6f;
-        float min8vbX = 1e6f, max8vbX = -1e6f, max8vbY = -1e6f;
-        for (const auto& rn : rNotes)
-        {
-            if (rn.needs8va) { min8vaX = juce::jmin(min8vaX, rn.x); max8vaX = juce::jmax(max8vaX, rn.x); min8vaY = juce::jmin(min8vaY, rn.y); }
-            if (rn.needs8vb) { min8vbX = juce::jmin(min8vbX, rn.x); max8vbX = juce::jmax(max8vbX, rn.x); max8vbY = juce::jmax(max8vbY, rn.y); }
-        }
-
-        // ── 11. Noteheads, accidentals, ledger lines ──────────────────────────
-        for (const auto& rn : rNotes)
-        {
-            const float lhw = noteW * 0.5f + S * 0.32f;
-            const float lx0 = rn.x + noteW * 0.5f - lhw;
-            const float lx1 = rn.x + noteW * 0.5f + lhw;
-
-            g.setColour(staffCol);
-
-            // Middle C ledger line (drawn for notes at steps −1, 0, +1)
-            if (rn.renderStep >= -1 && rn.renderStep <= 1)
-                g.drawLine(lx0, trebleBotY + S, lx1, trebleBotY + S, lineThk * 1.4f);
-
-            // Extra ledger lines above treble top (steps +12, +14, …)
-            if (rn.renderStep > 10)
-                for (int s = 12; s <= rn.renderStep + (rn.renderStep % 2 != 0 ? 1 : 0); s += 2)
-                    g.drawLine(lx0, trebleBotY - static_cast<float>(s - 2) * stepH,
-                               lx1, trebleBotY - static_cast<float>(s - 2) * stepH, lineThk * 1.4f);
-
-            // Extra ledger lines below bass bottom (steps −12, −14, …)
-            if (rn.renderStep < -10)
-                for (int s = -12; s >= rn.renderStep - (std::abs(rn.renderStep) % 2 != 0 ? 1 : 0); s -= 2)
-                    g.drawLine(lx0, bassTopY + static_cast<float>(-s - 2) * stepH,
-                               lx1, bassTopY + static_cast<float>(-s - 2) * stepH, lineThk * 1.4f);
-
-            g.setColour(ink);
-            if (rn.isSharp) drawVectorSharp(g, rn.accX, rn.y, S);
-            if (rn.isFlat)  drawVectorFlat (g, rn.accX, rn.y, S);
-            drawVectorWholeNote(g, rn.x, rn.y, S, noteW);
-        }
-
-        // ── 12. 8va / 8vb brackets ────────────────────────────────────────────
-        auto drawOctaveLine = [&](bool is8va, float yPos, float startX, float endX)
-        {
-            g.setColour(cyanAcc);
-            g.setFont(juce::Font(juce::FontOptions().withHeight(S * 1.4f)).italicised());
-            g.drawText(is8va ? "8va" : "8vb",
-                       juce::roundToInt(startX - S * 0.4f),
-                       juce::roundToInt(yPos - S * 0.85f),
-                       juce::roundToInt(S * 2.4f), juce::roundToInt(S),
-                       juce::Justification::centredLeft, false);
-            const float lineY = yPos - S * 0.2f;
-            float cx = startX + S * 1.6f;
-            while (cx < endX + noteW) {
-                g.drawLine(cx, lineY, juce::jmin(cx + S * 0.4f, endX + noteW), lineY, lineThk);
-                cx += S * 0.72f;
-            }
-            g.drawLine(endX + noteW, lineY, endX + noteW,
-                       lineY + (is8va ? S * 0.7f : -S * 0.7f), lineThk);
-        };
-
-        if (min8vaX <= max8vaX) drawOctaveLine(true,  min8vaY - S * 2.0f, min8vaX, max8vaX);
-        if (min8vbX <= max8vbX) drawOctaveLine(false, max8vbY + S * 2.0f, min8vbX, max8vbX);
-
-        // ── 13. Pitch labels ───────────────────────────────────────────────────
-        if (showLabels_)
-        {
-            const float lsz        = juce::jmax(9.0f, S * 1.05f);
-            const float labelBaseX = staffRight + S * 0.6f;
-            g.setFont(juce::Font(juce::FontOptions().withHeight(lsz)).boldened());
-            float prevY = -9999.0f;
-            float curLX = labelBaseX;
-            for (const auto& rn : rNotes)
+            int prevStep = -100; bool prevShifted = false;
+            for (auto& h : heads)   // ascending
             {
-                curLX = (std::abs(rn.y - prevY) < lsz * 1.3f) ? curLX + S * 2.0f : labelBaseX;
-                prevY = rn.y;
-                const int pc  = rn.midiNote % 12;
-                const int oct = (rn.midiNote / 12) - 1;
-                juce::String nm = juce::String(ChordDetection::NoteUtils::getNoteName(pc, true))
-                                  + juce::String(oct);
-                g.setColour(cyanAcc);
-                g.drawText(nm,
-                           juce::roundToInt(curLX),
-                           juce::roundToInt(rn.y - lsz * 0.5f),
-                           juce::roundToInt(S * 3.5f),
-                           juce::roundToInt(lsz + 2.0f),
-                           juce::Justification::centredLeft, false);
+                if (h.treble != (staff == 0)) continue;
+                const bool shift = (h.step - prevStep == 1) && ! prevShifted;
+                h.x = chordX + (shift ? headW * 0.92f : 0.0f);
+                prevShifted = shift; prevStep = h.step;
+            }
+        }
+
+        // Accidental columns, top-down: a column is reused once the notes are a 7th apart
+        {
+            std::vector<Head*> withAcc;
+            for (auto& h : heads) if (h.acc != 0) withAcc.push_back (&h);
+            std::sort (withAcc.begin(), withAcc.end(), [&] (Head* a, Head* b) { return yOf (*a) < yOf (*b); });
+            std::vector<float> colLastY;
+            for (auto* h : withAcc)
+            {
+                const float y = yOf (*h);
+                int col = 0;
+                while (col < (int) colLastY.size() && y - colLastY[(size_t) col] < sp * 3.0f) ++col;
+                if (col == (int) colLastY.size()) colLastY.push_back (y); else colLastY[(size_t) col] = y;
+                h->accCol = col;
+            }
+        }
+
+        // Ledger lines
+        g.setColour (Theme::muted.withAlpha (0.7f));
+        for (const auto& h : heads)
+        {
+            const int bottomLine = h.treble ? 30 : 18, topLine = bottomLine + 8;
+            auto ledger = [&] (int step) {
+                const float y = h.treble ? trebleBottom - (float) (step - 30) * sp * 0.5f
+                                         : bassBottom - (float) (step - 18) * sp * 0.5f;
+                g.fillRect (h.x - sp * 0.45f, y - 0.6f, headW + sp * 0.9f, 1.2f);
+            };
+            for (int s = bottomLine - 2; s >= h.step; s -= 2) ledger (s);
+            for (int s = topLine + 2; s <= h.step; s += 2) ledger (s);
+        }
+
+        // Noteheads, accidentals, ottava marks
+        for (const auto& h : heads)
+        {
+            const float y = yOf (h);
+            const auto col = Theme::colourOf (h.fn);
+            glyph (0xE0A2, h.x, y, col);   // noteheadWhole
+            if (h.acc != 0)
+                glyph (h.acc > 0 ? 0xE262 : 0xE260, chordX - sp * (1.5f + 1.25f * (float) h.accCol), y, col);
+            if (h.ottava != 0)
+            {
+                g.setColour (Theme::muted);
+                g.setFont (Theme::serif (sp * 1.3f).italicised());
+                g.drawText (h.ottava > 0 ? "8va" : "8vb",
+                            juce::Rectangle<float> (h.x + headW + sp * 0.3f, y - sp, sp * 3.0f, sp * 2.0f),
+                            juce::Justification::centredLeft);
             }
         }
     }
+
+    void resized() override {}
 
 private:
-    std::vector<int>  notes_;
-    juce::String      chordName_;
-    juce::TextButton  labelsToggle_{ "LABELS" };
-    bool              showLabels_ = true;
-
-    void styleToggleButton()
+    /** Diatonic step (octave*7 + letter) and accidental (-1, 0, +1) for a MIDI note. */
+    static void spell (int midi, bool flats, int& step, int& acc)
     {
-        labelsToggle_.setColour(juce::TextButton::buttonColourId, showLabels_ ? juce::Colour(0xff00ccdd).withAlpha(0.2f) : juce::Colour(0xff2a3040));
-        labelsToggle_.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff667788));
-        labelsToggle_.setColour(juce::TextButton::textColourOnId,  juce::Colour(0xff00ccdd));
+        static const int sharpLetter[12] = { 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6 };
+        static const int sharpAcc[12]    = { 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0 };
+        static const int flatLetter[12]  = { 0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6 };
+        static const int flatAcc[12]     = { 0, -1, 0, -1, 0, 0, -1, 0, -1, 0, -1, 0 };
+        const int pc = midi % 12, octave = midi / 12 - 1;
+        step = octave * 7 + (flats ? flatLetter[pc] : sharpLetter[pc]);
+        acc = flats ? flatAcc[pc] : sharpAcc[pc];
     }
 
-    // =================================================================================
-    // 100% VECTOR GRAPHICS - GUARANTEES PERFECT "HENLE" LOOK WITHOUT FONTS
-    // =================================================================================
-    void drawVectorWholeNote(juce::Graphics& g, float x, float y, float S, float w) const
-    {
-        juce::Path p, inner;
-        p.addEllipse(0, 0, w, S);
-        inner.addEllipse(w * 0.35f, S * 0.15f, w * 0.3f, S * 0.7f);
-        p.setUsingNonZeroWinding(false);
-        p.addPath(inner);
-        // Rotate slightly for the classical chisel-pen look
-        p.applyTransform(juce::AffineTransform::rotation(-0.2f, w * 0.5f, S * 0.5f).translated(x, y - S * 0.5f));
-        g.fillPath(p);
-    }
+    juce::Typeface::Ptr bravura_;
+    std::vector<int> notes_;
+    std::shared_ptr<ChordDetection::ChordCandidate> chord_;
 
-    void drawVectorSharp(juce::Graphics& g, float x, float y, float S) const
-    {
-        juce::Path p;
-        float w = S * 0.9f;
-        float h = S * 2.8f;
-        float thk = S * 0.12f;
-        // Verticals
-        p.addRectangle(0, S * 0.4f, thk, h * 0.8f);
-        p.addRectangle(w * 0.6f, 0, thk, h * 0.8f);
-        // Slants
-        juce::Path slant;
-        slant.startNewSubPath (-S * 0.2f, S * 1.1f);
-        slant.lineTo           (w  * 0.8f, S * 0.8f);
-        slant.lineTo           (w  * 0.8f, S * 1.1f);
-        slant.lineTo           (-S * 0.2f, S * 1.4f);
-        slant.closeSubPath();
-        p.addPath(slant);
-        slant.applyTransform(juce::AffineTransform::translation(0, S * 0.8f));
-        p.addPath(slant);
-        p.applyTransform(juce::AffineTransform::translation(x, y - S * 1.5f));
-        g.fillPath(p);
-    }
-
-    void drawVectorFlat(juce::Graphics& g, float x, float y, float S) const
-    {
-        juce::Path p;
-        float w = S * 0.8f;
-        p.addRectangle(0, 0, S * 0.12f, S * 2.5f);
-        // Teardrop bezier
-        p.startNewSubPath(0, S * 1.5f);
-        p.cubicTo(w * 1.2f, S * 1.0f, w * 1.3f, S * 2.2f, 0, S * 2.4f);
-        p.cubicTo(w * 0.6f, S * 2.1f, w * 0.4f, S * 1.8f, 0, S * 1.8f);
-        p.applyTransform(juce::AffineTransform::translation(x, y - S * 1.8f));
-        g.fillPath(p);
-    }
-
-    void drawVectorBrace(juce::Graphics& g, float x, float topY, float botY, float S) const
-    {
-        juce::Path p;
-        float midY = (topY + botY) * 0.5f;
-        // Beautiful elegant piano brace bezier curve
-        p.startNewSubPath(x, topY);
-        p.cubicTo(x - S*0.8f, topY, x - S*0.8f, midY - S*0.5f, x - S*1.8f, midY);
-        p.cubicTo(x - S*0.8f, midY + S*0.5f, x - S*0.8f, botY, x, botY);
-        p.cubicTo(x - S*0.5f, botY, x - S*0.5f, midY + S*0.5f, x - S*1.2f, midY);
-        p.cubicTo(x - S*0.5f, midY - S*0.5f, x - S*0.5f, topY, x, topY);
-        g.fillPath(p);
-    }
-
-    static int getWhiteKeyStep(int midiNote) noexcept
-    {
-        const int pc = midiNote % 12;
-        const int octave = (midiNote / 12) - 5; 
-        int base = 0;
-        switch (pc) {
-            case 0: case 1:  base = 0; break;
-            case 2: case 3:  base = 1; break;
-            case 4:          base = 2; break;
-            case 5: case 6:  base = 3; break;
-            case 7: case 8:  base = 4; break;
-            case 9: case 10: base = 5; break;
-            case 11:         base = 6; break;
-        }
-        return base + octave * 7;
-    }
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NotationComponent)
 };
