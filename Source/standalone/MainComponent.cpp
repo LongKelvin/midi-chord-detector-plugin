@@ -14,13 +14,12 @@
 
 //==============================================================================
 MainComponent::MainComponent()
-    : chordDetector(ChordDetection::SlashChordMode::Auto)
+    : analyzer_(ChordDetection::SlashChordMode::Auto)
 {
     setSize (1040, 1040);  // Set Window size to 1040x1040 for a square layout
-    
-    // Configure the chord detector with defaults
-    chordDetector.setMinimumNotes(2);
-    chordDetector.setSlashChordMode(ChordDetection::SlashChordMode::Auto);
+
+    // Configure the chord analyzer with defaults
+    analyzer_.setMinimumNotes(2);
     
     //==========================================================================
     // Title section
@@ -217,30 +216,28 @@ void MainComponent::resized()
 
 void MainComponent::timerCallback()
 {
-    if (!chordUpdated.exchange (false))
+    // Analyse only when the MIDI thread published a different note state.
+    const uint32_t version = notePublisher_.version();
+    if (version == analyzedVersion_)
+        return;
+    analyzedVersion_ = version;
+
+    if (! analyzer_.update (notePublisher_.read().toBitset()))
         return;
 
-    // -------------------------------------------------------------------------
-    // Snapshot everything we need under one brief lock.
-    // getCurrentNotes() reads notesBitset_ which is written by the MIDI thread
-    // under midiLock \u2014 we MUST hold the lock here to avoid a data race.
-    // -------------------------------------------------------------------------
-    std::shared_ptr<ChordDetection::ChordCandidate> chord;
-    std::vector<int> notes;
-    {
-        juce::ScopedLock sl (midiLock);
-        chord = currentChord;
-        notes = chordDetector.getCurrentNotes();  // safe: we hold midiLock
-    }
+    const auto chord = analyzer_.getChord();
+    const auto& notes = analyzer_.getNotes();
+
+    if (isLoggingEnabled)
+        logChordDetection (chord);
 
     // -------------------------------------------------------------------------
-    // Update chord display (no lock held)
+    // Update chord display
     // -------------------------------------------------------------------------
     if (chord)
     {
         chordNameLabel.setText (juce::String (chord->chordName), juce::dontSendNotification);
         chordNameLabel.setColour (juce::Label::textColourId, juce::Colours::cyan);
-
     }
     else
     {
@@ -249,26 +246,20 @@ void MainComponent::timerCallback()
     }
 
     // -------------------------------------------------------------------------
-    // Build active-notes string from snapshot (no lock, no allocation)
+    // Keyboard + active notes + pitch classes
     // -------------------------------------------------------------------------
-    juce::String activeStr;
-    if (notes.empty())
-    {
-        activeStr = "None";
-    }
-    else
-    {
-        for (size_t i = 0; i < notes.size(); ++i)
-        {
-            if (i > 0) activeStr += ", ";
-            activeStr += noteNumberToName (notes[i]);
-        }
-    }
-    activeNotesLabel.setText (activeStr, juce::dontSendNotification);
+    pianoKeyboard.clearAllKeys();
+    for (int n : notes)
+        pianoKeyboard.setKeyState (n, true);
 
-    // -------------------------------------------------------------------------
-    // Build pitch-class string using std::bitset<12> \u2014 zero heap allocation.
-    // -------------------------------------------------------------------------
+    juce::String activeStr;
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        if (i > 0) activeStr += ", ";
+        activeStr += noteNumberToName (notes[i]);
+    }
+    activeNotesLabel.setText (notes.empty() ? juce::String ("None") : activeStr, juce::dontSendNotification);
+
     std::bitset<12> pcBits;
     for (int n : notes)
         pcBits.set (static_cast<size_t> (n % 12));
@@ -291,91 +282,18 @@ void MainComponent::timerCallback()
 //==============================================================================
 void MainComponent::handleIncomingMidiMessage (juce::MidiInput* /*source*/, const juce::MidiMessage& message)
 {
-    // Log raw MIDI first — no lock needed, logMidiMessage is self-contained.
+    // MIDI callback thread: interpret with the shared NoteStateTracker (same
+    // sustain/channel semantics as the plugin) and publish lock-free.
     if (isMidiLoggingEnabled)
         logMidiMessage (message);
 
-    bool noteChanged = false;
-    std::shared_ptr<ChordDetection::ChordCandidate> chord;
+    Midi::MidiEvent e;
+    if (! Midi::MidiEvent::fromBytes (message.getRawData(), message.getRawDataSize(), 0, Midi::Source::Device, e))
+        return;
 
-    {
-        juce::ScopedLock sl (midiLock);
-
-        // -----------------------------------------------------------------------
-        // CC 64 — sustain pedal (mirrors PluginProcessor logic)
-        // -----------------------------------------------------------------------
-        if (message.isController() && message.getControllerNumber() == 64)
-        {
-            const bool pedalNowDown = (message.getControllerValue() >= 64);
-
-            if (!pedalNowDown && sustainPedalDown_)
-            {
-                // Release: flush all deferred NoteOffs
-                for (int i = 0; i < 128; ++i)
-                    if (sustainedNotes_.test (static_cast<size_t> (i)))
-                    {
-                        chordDetector.removeNote (i);
-                        pianoKeyboard.setKeyState (i, false);
-                    }
-
-                sustainedNotes_.reset();
-                noteChanged = true;
-            }
-
-            sustainPedalDown_ = pedalNowDown;
-        }
-        // -----------------------------------------------------------------------
-        // NoteOn — always add, cancel any pending removal for this note
-        // -----------------------------------------------------------------------
-        else if (message.isNoteOn())
-        {
-            sustainedNotes_.reset (static_cast<size_t> (message.getNoteNumber()));
-            chordDetector.addNote (message.getNoteNumber());
-            pianoKeyboard.setKeyState (message.getNoteNumber(), true);
-            noteChanged = true;
-        }
-        // -----------------------------------------------------------------------
-        // NoteOff — defer while pedal is held
-        // -----------------------------------------------------------------------
-        else if (message.isNoteOff())
-        {
-            if (sustainPedalDown_)
-            {
-                sustainedNotes_.set (static_cast<size_t> (message.getNoteNumber()));
-                // Do not remove from detector; hold the display.
-            }
-            else
-            {
-                chordDetector.removeNote (message.getNoteNumber());
-                pianoKeyboard.setKeyState (message.getNoteNumber(), false);
-                noteChanged = true;
-            }
-        }
-        // -----------------------------------------------------------------------
-        // Emergency reset (CC123 / All Notes Off) — ignore pedal state
-        // -----------------------------------------------------------------------
-        else if ((message.isController() && message.getControllerNumber() == 123)
-                 || message.isAllNotesOff() || message.isAllSoundOff())
-        {
-            sustainedNotes_.reset();
-            sustainPedalDown_ = false;
-            chordDetector.clearNotes();
-            pianoKeyboard.clearAllKeys();
-            noteChanged = true;
-        }
-
-        if (noteChanged)
-            currentChord = chordDetector.getCurrentChord();
-
-        chord = currentChord;  // local copy, safe to use after lock releases
-    }
-
-    // Log chord detection outside the lock — no lock inversion risk.
-    if (noteChanged && isLoggingEnabled)
-        logChordDetection (chord);
-
-    if (noteChanged)
-        chordUpdated.store (true, std::memory_order_release);
+    noteTracker_.handleEvent (e);
+    if (noteTracker_.consumeChanged())
+        notePublisher_.publish (noteTracker_.getSoundingNotes());
 }
 
 //==============================================================================
@@ -462,7 +380,11 @@ void MainComponent::closeMidiDevice()
     {
         midiInput->stop();
         midiInput.reset();
-        
+
+        // No callbacks can run now, so the tracker may be touched from this thread.
+        noteTracker_.reset();
+        notePublisher_.publish (noteTracker_.getSoundingNotes());
+
         if (currentDeviceIndex >= 0 && currentDeviceIndex < midiDevices.size())
         {
             addLogMessage ("Closed MIDI device: " + midiDevices[currentDeviceIndex].name);
