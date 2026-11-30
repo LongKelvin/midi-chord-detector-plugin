@@ -16,6 +16,8 @@ const juce::Identifier kStateForwardMidi  { "forwardMidi" };
 const juce::Identifier kStateDevice       { "midiDevice" };
 const juce::Identifier kStateCustomSf2    { "customSoundFont" };
 const juce::Identifier kStateSf2Presets   { "soundFontPresets" };   // "p0,p1,p2,p3"
+const juce::Identifier kStateCustomSfz    { "customSfz" };
+const juce::Identifier kStateSfzPresets   { "sfzPresets" };         // "p0,p1,p2"
 
 } // namespace
 
@@ -246,6 +248,7 @@ void MidiChordDetectorAudioProcessor::processBlock (juce::AudioBuffer<float>& bu
     soundEngine_.setSound (juce::roundToInt (soundParam_->load()));
     soundEngine_.setVolumeDb (volumeParam_->load());
     soundEngine_.setReverbMix (reverbParam_->load());
+    soundEngine_.setNonRealtime (isNonRealtime());
     for (int slot = 0; slot < Sound::SoundEngine::kNumSoundFontSlots; ++slot)
         soundEngine_.setSoundFontPreset (slot, soundFontPresets_[static_cast<size_t> (slot)].load (std::memory_order_relaxed));
 
@@ -396,13 +399,16 @@ void MidiChordDetectorAudioProcessor::timerCallback()
             openMidiDevice (pendingDeviceRestore_, error);
 
         soundFonts_.setCustomFile (pendingCustomSoundFontRestore_);
+        if (pendingCustomSfzRestore_ != juce::File())
+            soundFonts_.setCustomSfzFile (pendingCustomSfzRestore_);
     }
 
     // Lazy SoundFont loading for the selected sound (only while the built-in sound
     // is on, so users who route MIDI elsewhere pay no memory), idle unloading,
     // engine garbage collection.
     const bool soundOn = soundOnParam_->load() >= 0.5f;
-    soundFonts_.update (soundOn ? getSelectedSoundFontSlot() : -1);
+    const int sfzSlot = soundOn ? getSelectedSfzSlot() : -1;
+    soundFonts_.update (soundOn ? getSelectedSoundFontSlot() : -1, sfzSlot, getSfzPreset (sfzSlot));
 }
 
 //==============================================================================
@@ -423,6 +429,33 @@ int MidiChordDetectorAudioProcessor::getSoundFontPreset (int slot) const noexcep
 {
     return juce::isPositiveAndBelow (slot, Sound::SoundEngine::kNumSoundFontSlots)
                ? soundFontPresets_[static_cast<size_t> (slot)].load() : 0;
+}
+
+int MidiChordDetectorAudioProcessor::getSelectedSfzSlot() const noexcept
+{
+    return Sound::SoundEngine::getSfzSlot (juce::roundToInt (soundParam_->load()));
+}
+
+void MidiChordDetectorAudioProcessor::setSfzPreset (int sfzSlot, int presetIndex) noexcept
+{
+    if (juce::isPositiveAndBelow (sfzSlot, Sound::SoundEngine::kNumSfzSlots))
+        sfzPresets_[static_cast<size_t> (sfzSlot)] = juce::jmax (0, presetIndex);
+}
+
+int MidiChordDetectorAudioProcessor::getSfzPreset (int sfzSlot) const noexcept
+{
+    return juce::isPositiveAndBelow (sfzSlot, Sound::SoundEngine::kNumSfzSlots)
+               ? sfzPresets_[static_cast<size_t> (sfzSlot)] : 0;
+}
+
+void MidiChordDetectorAudioProcessor::loadCustomSfz (const juce::File& file)
+{
+    setSfzPreset (SoundFontManager::kCustomSfzSlot, soundFonts_.setCustomSfzFile (file));
+    if (auto* p = parameters_.getParameter (kParamSound))
+        p->setValueNotifyingHost (p->convertTo0to1 (static_cast<float> (kCustomSfzSoundIndex)));
+    if (auto* p = parameters_.getParameter (kParamSoundOn))
+        p->setValueNotifyingHost (1.0f);
+    soundFonts_.update (-1, SoundFontManager::kCustomSfzSlot, getSfzPreset (SoundFontManager::kCustomSfzSlot));
 }
 
 void MidiChordDetectorAudioProcessor::loadCustomSoundFont (const juce::File& file)
@@ -461,6 +494,12 @@ void MidiChordDetectorAudioProcessor::getStateInformation (juce::MemoryBlock& de
         presets.add (juce::String (getSoundFontPreset (slot)));
     state.setProperty (kStateSf2Presets, presets.joinIntoString (","), nullptr);
 
+    state.setProperty (kStateCustomSfz, soundFonts_.getCustomSfzFile().getFullPathName(), nullptr);
+    juce::StringArray sfzPresets;
+    for (int slot = 0; slot < Sound::SoundEngine::kNumSfzSlots; ++slot)
+        sfzPresets.add (juce::String (getSfzPreset (slot)));
+    state.setProperty (kStateSfzPresets, sfzPresets.joinIntoString (","), nullptr);
+
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -490,6 +529,13 @@ void MidiChordDetectorAudioProcessor::setStateInformation (const void* data, int
     const auto presets = juce::StringArray::fromTokens (state.getProperty (kStateSf2Presets).toString(), ",", {});
     for (int slot = 0; slot < Sound::SoundEngine::kNumSoundFontSlots; ++slot)
         setSoundFontPreset (slot, slot < presets.size() ? presets[slot].getIntValue() : 0);
+
+    const juce::String sfzPath = state.getProperty (kStateCustomSfz).toString();
+    pendingCustomSfzRestore_ = juce::File::isAbsolutePath (sfzPath) ? juce::File (sfzPath) : juce::File();
+
+    const auto sfzPresets = juce::StringArray::fromTokens (state.getProperty (kStateSfzPresets).toString(), ",", {});
+    for (int slot = 0; slot < Sound::SoundEngine::kNumSfzSlots; ++slot)
+        setSfzPreset (slot, slot < sfzPresets.size() ? sfzPresets[slot].getIntValue() : 0);
 
     restorePending_ = true;
 }

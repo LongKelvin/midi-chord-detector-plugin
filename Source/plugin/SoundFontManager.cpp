@@ -3,7 +3,10 @@
 
 namespace {
 
-const char* const kBundledFiles[] = { "GrandPiano-YDP.sf2", "UprightPiano-KW.sf2", "ElectricPiano-FM1.sf2" };
+const char* const kBundledFiles[]      = { "GrandPiano-YDP.sf2", "UprightPiano-KW.sf2", "ElectricPiano-FM1.sf2" };
+const char* const kBundledSfzFolders[] = { "SalamanderGrandPiano", "GregSullivan-EPianos" };
+// Preferred first file per bundled SFZ library (rest sorted by name)
+const char* const kBundledSfzPreferred[] = { "SalamanderGrandPiano-V3", "CP80" };
 
 std::mutex& cacheMutex()
 {
@@ -15,6 +18,19 @@ std::map<juce::String, std::weak_ptr<const Sound::SoundFont>>& cache()
 {
     static std::map<juce::String, std::weak_ptr<const Sound::SoundFont>> c;
     return c;
+}
+
+juce::Array<juce::File> sortedSfzFiles (const juce::File& dir, bool recursive, const juce::String& preferredPrefix)
+{
+    auto files = dir.findChildFiles (juce::File::findFiles, recursive, "*.sfz");
+    std::sort (files.begin(), files.end(), [&preferredPrefix] (const juce::File& a, const juce::File& b) {
+        const bool pa = preferredPrefix.isNotEmpty() && a.getFileName().startsWith (preferredPrefix);
+        const bool pb = preferredPrefix.isNotEmpty() && b.getFileName().startsWith (preferredPrefix);
+        if (pa != pb)
+            return pa;
+        return a.getFullPathName().compareNatural (b.getFullPathName()) < 0;
+    });
+    return files;
 }
 
 } // namespace
@@ -35,6 +51,11 @@ SoundFontManager::~SoundFontManager()
 juce::String SoundFontManager::getBundledFileName (int slot)
 {
     return juce::isPositiveAndBelow (slot, kCustomSlot) ? juce::String (kBundledFiles[slot]) : juce::String();
+}
+
+juce::String SoundFontManager::getBundledSfzFolder (int sfzSlot)
+{
+    return juce::isPositiveAndBelow (sfzSlot, kCustomSfzSlot) ? juce::String (kBundledSfzFolders[sfzSlot]) : juce::String();
 }
 
 juce::Array<juce::File> SoundFontManager::getSearchDirectories()
@@ -88,6 +109,25 @@ juce::File SoundFontManager::findBundledSoundFont (int slot)
     return {};
 }
 
+juce::Array<juce::File> SoundFontManager::findBundledSfzFiles (int sfzSlot)
+{
+    const auto folder = getBundledSfzFolder (sfzSlot);
+    if (folder.isEmpty())
+        return {};
+
+    for (const auto& dir : getSearchDirectories())
+    {
+        const auto lib = dir.getChildFile (folder);
+        if (lib.isDirectory())
+        {
+            auto files = sortedSfzFiles (lib, true, kBundledSfzPreferred[sfzSlot]);
+            if (! files.isEmpty())
+                return files;
+        }
+    }
+    return {};
+}
+
 std::shared_ptr<const Sound::SoundFont> SoundFontManager::loadShared (const juce::File& file, juce::String& error)
 {
     const auto key = file.getFullPathName();
@@ -109,6 +149,8 @@ std::shared_ptr<const Sound::SoundFont> SoundFontManager::loadShared (const juce
 }
 
 //==============================================================================
+// SF2
+
 void SoundFontManager::startLoad (int slot, const juce::File& file)
 {
     auto& s = slots_[static_cast<size_t> (slot)];
@@ -121,6 +163,7 @@ void SoundFontManager::startLoad (int slot, const juce::File& file)
         LoadResult r;
         r.slot = slot;
         r.generation = generation;
+        r.file = file;
         r.font = loadShared (file, r.error);
 
         std::lock_guard<std::mutex> lock (resultsMutex_);
@@ -128,6 +171,121 @@ void SoundFontManager::startLoad (int slot, const juce::File& file)
     });
 }
 
+void SoundFontManager::unload (int slot)
+{
+    auto& s = slots_[static_cast<size_t> (slot)];
+    ++s.generation;
+    if (s.font != nullptr)
+        engine_.setSoundFont (slot, nullptr);
+    s.font.reset();
+    s.info.state = SlotState::Empty;
+    s.info.presetNames.clear();
+    s.info.memoryBytes = 0;
+}
+
+//==============================================================================
+// SFZ
+
+void SoundFontManager::startSfzJob (int sfzSlot, const juce::File& fileOrNone)
+{
+    auto& s = sfzSlots_[static_cast<size_t> (sfzSlot)];
+    const int generation = ++s.generation;
+    s.busy = true;
+
+    if (fileOrNone != juce::File())
+    {
+        s.info.state = SlotState::Loading;
+        s.info.file = fileOrNone;
+        s.info.error.clear();
+    }
+
+    loader_.addJob ([this, sfzSlot, generation, fileOrNone] {
+        LoadResult r;
+        r.isSfz = true;
+        r.slot = sfzSlot;
+        r.generation = generation;
+        r.file = fileOrNone;
+
+        if (fileOrNone == juce::File())
+            engine_.unloadSfz (sfzSlot);
+        else
+        {
+            std::string err;
+            r.ok = engine_.loadSfz (sfzSlot, fileOrNone.getFullPathName().toStdString(), err);
+            r.error = juce::String (err);
+        }
+
+        std::lock_guard<std::mutex> lock (resultsMutex_);
+        results_.push_back (std::move (r));
+    });
+}
+
+void SoundFontManager::refreshSfzFiles (int sfzSlot)
+{
+    auto& s = sfzSlots_[static_cast<size_t> (sfzSlot)];
+    if (sfzSlot == kCustomSfzSlot)
+        s.files = customSfzFile_.existsAsFile() ? sortedSfzFiles (customSfzFile_.getParentDirectory(), false, {})
+                                                : juce::Array<juce::File>();
+    else
+        s.files = findBundledSfzFiles (sfzSlot);
+
+    s.info.presetNames.clear();
+    for (const auto& f : s.files)
+        s.info.presetNames.add (f.getFileNameWithoutExtension());
+}
+
+void SoundFontManager::updateSfzSlot (int sfzSlot, int preset, double now)
+{
+    auto& s = sfzSlots_[static_cast<size_t> (sfzSlot)];
+    s.lastSelectedMs = now;
+
+    if (s.busy)
+        return;
+
+    if (! Sound::SoundEngine::isSfzSupported())
+    {
+        s.info.state = SlotState::Failed;
+        s.info.error = "SFZ support is not available in this build";
+        return;
+    }
+
+    if (s.files.isEmpty())
+        refreshSfzFiles (sfzSlot);
+
+    if (s.files.isEmpty())
+    {
+        if (sfzSlot != kCustomSfzSlot)
+        {
+            s.info.state = SlotState::Missing;
+            s.info.error = getBundledSfzFolder (sfzSlot) + " not found - run setup_soundfonts.ps1 (or build.sh) and rebuild";
+        }
+        else if (customSfzFile_ != juce::File())
+        {
+            s.info.state = SlotState::Missing;
+            s.info.error = "SFZ not found: " + customSfzFile_.getFullPathName();
+        }
+        return;
+    }
+
+    const auto wanted = s.files[juce::jlimit (0, s.files.size() - 1, preset)];
+    const bool alreadyHandled = (s.info.state == SlotState::Ready && s.loadedFile == wanted)
+                             || (s.info.state == SlotState::Failed && s.info.file == wanted);
+    if (! alreadyHandled)
+        startSfzJob (sfzSlot, wanted);
+}
+
+int SoundFontManager::setCustomSfzFile (const juce::File& file)
+{
+    customSfzFile_ = file;
+    auto& s = sfzSlots_[kCustomSfzSlot];
+    s.info.state = SlotState::Empty;
+    s.info.error.clear();
+    s.loadedFile = juce::File();
+    refreshSfzFiles (kCustomSfzSlot);
+    return juce::jmax (0, s.files.indexOf (file));
+}
+
+//==============================================================================
 void SoundFontManager::applyResults()
 {
     std::vector<LoadResult> done;
@@ -138,6 +296,33 @@ void SoundFontManager::applyResults()
 
     for (auto& r : done)
     {
+        if (r.isSfz)
+        {
+            auto& s = sfzSlots_[static_cast<size_t> (r.slot)];
+            if (r.generation != s.generation)
+                continue;   // a newer job for this slot is queued
+            s.busy = false;
+
+            if (r.file == juce::File())
+            {
+                s.info.state = SlotState::Empty;
+                s.loadedFile = juce::File();
+            }
+            else if (r.ok)
+            {
+                s.info.state = SlotState::Ready;
+                s.info.fontName = r.file.getFileNameWithoutExtension();
+                s.loadedFile = r.file;
+            }
+            else
+            {
+                s.info.state = SlotState::Failed;
+                s.info.error = r.error;
+                s.loadedFile = juce::File();
+            }
+            continue;
+        }
+
         auto& s = slots_[static_cast<size_t> (r.slot)];
         if (r.generation != s.generation)
             continue;   // superseded (e.g. a different custom file was chosen meanwhile)
@@ -162,24 +347,13 @@ void SoundFontManager::applyResults()
     }
 }
 
-void SoundFontManager::unload (int slot)
-{
-    auto& s = slots_[static_cast<size_t> (slot)];
-    ++s.generation;
-    if (s.font != nullptr)
-        engine_.setSoundFont (slot, nullptr);
-    s.font.reset();
-    s.info.state = SlotState::Empty;
-    s.info.presetNames.clear();
-    s.info.memoryBytes = 0;
-}
-
-void SoundFontManager::update (int selectedSlot)
+void SoundFontManager::update (int selectedSlot, int selectedSfzSlot, int sfzPreset)
 {
     applyResults();
 
     const double now = juce::Time::getMillisecondCounterHiRes();
 
+    // ---- SF2
     if (juce::isPositiveAndBelow (selectedSlot, kNumSlots))
     {
         auto& s = slots_[static_cast<size_t> (selectedSlot)];
@@ -202,13 +376,24 @@ void SoundFontManager::update (int selectedSlot)
         }
     }
 
-    // Free memory held by slots nobody has used for a while.
     for (int i = 0; i < kNumSlots; ++i)
     {
         auto& s = slots_[static_cast<size_t> (i)];
         if (i != selectedSlot && s.info.state == SlotState::Ready
             && now - s.lastSelectedMs > kIdleUnloadSeconds * 1000.0)
             unload (i);
+    }
+
+    // ---- SFZ
+    if (juce::isPositiveAndBelow (selectedSfzSlot, kNumSfzSlots))
+        updateSfzSlot (selectedSfzSlot, sfzPreset, now);
+
+    for (int i = 0; i < kNumSfzSlots; ++i)
+    {
+        auto& s = sfzSlots_[static_cast<size_t> (i)];
+        if (i != selectedSfzSlot && ! s.busy && s.info.state == SlotState::Ready
+            && now - s.lastSelectedMs > kIdleUnloadSeconds * 1000.0)
+            startSfzJob (i, juce::File());   // unload on the loader thread (serialized with loads)
     }
 
     engine_.collectGarbage();
@@ -229,4 +414,9 @@ void SoundFontManager::setCustomFile (const juce::File& file)
 SoundFontManager::SlotInfo SoundFontManager::getSlotInfo (int slot) const
 {
     return juce::isPositiveAndBelow (slot, kNumSlots) ? slots_[static_cast<size_t> (slot)].info : SlotInfo {};
+}
+
+SoundFontManager::SlotInfo SoundFontManager::getSfzSlotInfo (int sfzSlot) const
+{
+    return juce::isPositiveAndBelow (sfzSlot, kNumSfzSlots) ? sfzSlots_[static_cast<size_t> (sfzSlot)].info : SlotInfo {};
 }

@@ -6,7 +6,7 @@ namespace {
 
 bool isSoundFontFile (const juce::String& path)
 {
-    return path.endsWithIgnoreCase (".sf2");
+    return path.endsWithIgnoreCase (".sf2") || path.endsWithIgnoreCase (".sfz");
 }
 
 juce::String formatMegabytes (size_t bytes)
@@ -46,14 +46,18 @@ SoundPanelComponent::SoundPanelComponent (MidiChordDetectorAudioProcessor& p)
     addAndMakeVisible (soundBox_);
     addAndMakeVisible (presetBox_);
 
-    presetBox_.setTooltip ("Preset inside the selected SoundFont");
+    presetBox_.setTooltip ("Preset of the selected SoundFont, or instrument (.sfz file) of the selected SFZ library");
     presetBox_.onChange = [this] {
-        const int slot = processor_.getSelectedSoundFontSlot();
-        if (slot >= 0 && presetBox_.getSelectedId() > 0)
-            processor_.setSoundFontPreset (slot, presetBox_.getSelectedId() - 1);
+        const int id = presetBox_.getSelectedId();
+        if (id <= 0)
+            return;
+        if (const int slot = processor_.getSelectedSoundFontSlot(); slot >= 0)
+            processor_.setSoundFontPreset (slot, id - 1);
+        else if (const int sfz = processor_.getSelectedSfzSlot(); sfz >= 0)
+            processor_.setSfzPreset (sfz, id - 1);
     };
 
-    loadButton_.setTooltip ("Load your own SoundFont (.sf2) - you can also drop a .sf2 file on this panel");
+    loadButton_.setTooltip ("Load your own SoundFont (.sf2) or SFZ instrument (.sfz) - you can also drop the file on this panel");
     loadButton_.onClick = [this] { chooseSoundFont(); };
     PanelStyle::styleButton (loadButton_, false);
     addAndMakeVisible (loadButton_);
@@ -95,27 +99,36 @@ void SoundPanelComponent::refreshSoundFontControls()
 {
     using State = SoundFontManager::SlotState;
 
-    const int slot = processor_.getSelectedSoundFontSlot();
-    const auto info = processor_.getSoundFontManager().getSlotInfo (slot);
+    auto& manager = processor_.getSoundFontManager();
+    const int sf2Slot = processor_.getSelectedSoundFontSlot();
+    const int sfzSlot = processor_.getSelectedSfzSlot();
+    const bool isSfz = sfzSlot >= 0;
+    const int slot = isSfz ? sfzSlot : sf2Slot;                 // -1: synthesized sound
+    const auto info = isSfz ? manager.getSfzSlotInfo (sfzSlot) : manager.getSlotInfo (sf2Slot);
     const int presetCount = info.presetNames.size();
+    const int slotKey = isSfz ? 100 + sfzSlot : sf2Slot;
 
     // Preset list: rebuild only when the slot/state/preset list changed
-    if (slot != shownSlot_ || static_cast<int> (info.state) != shownState_ || presetCount != shownPresetCount_)
+    if (slotKey != shownSlot_ || static_cast<int> (info.state) != shownState_ || presetCount != shownPresetCount_)
     {
-        shownSlot_ = slot;
+        shownSlot_ = slotKey;
         shownState_ = static_cast<int> (info.state);
         shownPresetCount_ = presetCount;
 
         presetBox_.clear (juce::dontSendNotification);
         for (int i = 0; i < presetCount; ++i)
             presetBox_.addItem (info.presetNames[i], i + 1);
-        presetBox_.setEnabled (slot >= 0 && info.state == State::Ready && presetCount > 1);
+        // SFZ: the file list is known before loading, so switching is allowed whenever idle
+        const bool selectable = isSfz ? (info.state == State::Ready || info.state == State::Failed)
+                                      : info.state == State::Ready;
+        presetBox_.setEnabled (slot >= 0 && selectable && presetCount > 1);
         presetBox_.setTextWhenNothingSelected (slot < 0 ? "(synthesized)" : "-");
     }
 
     if (slot >= 0 && presetCount > 0)
     {
-        const int preset = juce::jlimit (0, presetCount - 1, processor_.getSoundFontPreset (slot));
+        const int wanted = isSfz ? processor_.getSfzPreset (sfzSlot) : processor_.getSoundFontPreset (sf2Slot);
+        const int preset = juce::jlimit (0, presetCount - 1, wanted);
         if (presetBox_.getSelectedId() != preset + 1)
             presetBox_.setSelectedId (preset + 1, juce::dontSendNotification);
     }
@@ -127,7 +140,8 @@ void SoundPanelComponent::refreshSoundFontControls()
         status = "Synthesized instrument";
     else switch (info.state)
     {
-        case State::Ready:   status = info.fontName + " (" + formatMegabytes (info.memoryBytes) + ")"; break;
+        case State::Ready:   status = isSfz ? info.fontName + " (SFZ, streamed from disk)"
+                                            : info.fontName + " (" + formatMegabytes (info.memoryBytes) + ")"; break;
         case State::Loading: status = "Loading " + info.file.getFileName() + "... (synth fallback until ready)"; break;
         case State::Missing:
         case State::Failed:  status = info.error + " - using synth fallback"; warn = true; break;
@@ -136,7 +150,8 @@ void SoundPanelComponent::refreshSoundFontControls()
             if (! powerButton_.getToggleState())
                 status = "SoundFont loads when SOUND is on";
             else
-                status = slot == SoundFontManager::kCustomSlot ? "No SoundFont loaded - click LOAD SF2 (synth fallback)" : "";
+                status = (isSfz ? sfzSlot == SoundFontManager::kCustomSfzSlot : sf2Slot == SoundFontManager::kCustomSlot)
+                             ? "Nothing loaded - click LOAD SF2/SFZ (synth fallback)" : "";
             break;
     }
 
@@ -150,21 +165,20 @@ void SoundPanelComponent::refreshSoundFontControls()
 
 void SoundPanelComponent::chooseSoundFont()
 {
-    const auto current = processor_.getSoundFontManager().getCustomFile();
+    auto current = processor_.getSoundFontManager().getCustomSfzFile();
+    if (current == juce::File())
+        current = processor_.getSoundFontManager().getCustomFile();
     const auto startDir = current != juce::File() ? current.getParentDirectory()
                                                   : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
 
-    fileChooser_ = std::make_unique<juce::FileChooser> ("Load a SoundFont", startDir, "*.sf2");
+    fileChooser_ = std::make_unique<juce::FileChooser> ("Load a SoundFont (.sf2) or SFZ instrument (.sfz)", startDir, "*.sf2;*.sfz");
     fileChooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                [safeThis = juce::Component::SafePointer<SoundPanelComponent> (this)] (const juce::FileChooser& chooser) {
                                    if (safeThis == nullptr)
                                        return;
                                    const auto file = chooser.getResult();
                                    if (file != juce::File())
-                                   {
-                                       safeThis->processor_.loadCustomSoundFont (file);
-                                       safeThis->refreshSoundFontControls();
-                                   }
+                                       safeThis->loadSoundFile (file);
                                });
 }
 
@@ -183,10 +197,18 @@ void SoundPanelComponent::filesDropped (const juce::StringArray& files, int, int
     for (const auto& f : files)
         if (isSoundFontFile (f))
         {
-            processor_.loadCustomSoundFont (juce::File (f));
-            refreshSoundFontControls();
+            loadSoundFile (juce::File (f));
             return;
         }
+}
+
+void SoundPanelComponent::loadSoundFile (const juce::File& file)
+{
+    if (file.hasFileExtension ("sfz"))
+        processor_.loadCustomSfz (file);
+    else
+        processor_.loadCustomSoundFont (file);
+    refreshSoundFontControls();
 }
 
 void SoundPanelComponent::paint (juce::Graphics& g)

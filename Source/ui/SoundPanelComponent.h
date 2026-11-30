@@ -37,13 +37,14 @@ private:
     void updatePowerButton();
     void refreshSoundFontControls();
     void chooseSoundFont();
+    void loadSoundFile (const juce::File& file);
 
     MidiChordDetectorAudioProcessor& processor_;
 
     juce::TextButton powerButton_;
     juce::Label soundLabel_, presetLabel_, volumeLabel_, reverbLabel_, statusLabel_;
     juce::ComboBox soundBox_, presetBox_;
-    juce::TextButton loadButton_ { "LOAD SF2..." };
+    juce::TextButton loadButton_ { "LOAD SF2/SFZ" };
     juce::Slider volumeSlider_, reverbSlider_;
 
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;

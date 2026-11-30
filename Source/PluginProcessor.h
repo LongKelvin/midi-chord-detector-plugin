@@ -148,6 +148,17 @@ public:
 
     static constexpr int kCustomSoundIndex = 3;   ///< "Custom SoundFont" in the sound list
 
+    // SFZ (sfizz) — message thread only
+    /** SFZ slot of the currently selected sound, or -1. */
+    int getSelectedSfzSlot() const noexcept;
+    /** Which .sfz file of the slot's library is played (index into SlotInfo::presetNames). */
+    void setSfzPreset (int sfzSlot, int presetIndex) noexcept;
+    int  getSfzPreset (int sfzSlot) const noexcept;
+    /** Use a user .sfz file: sets the custom SFZ slot and selects the "Custom SFZ" sound. */
+    void loadCustomSfz (const juce::File& file);
+
+    static constexpr int kCustomSfzSoundIndex = 14;   ///< "Custom SFZ" in the sound list
+
 private:
     //==============================================================================
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -187,6 +198,8 @@ private:
     std::unique_ptr<LoadedFileInfo> loadedFile_;
     Midi::MidiDeviceInput deviceInput_ { deviceQueue_ };
     SoundFontManager soundFonts_ { soundEngine_ };
+    std::array<int, Sound::SoundEngine::kNumSfzSlots> sfzPresets_ {};
+    juce::File pendingCustomSfzRestore_;
     juce::String pendingDeviceRestore_;
     juce::File pendingFileRestore_;
     juce::File pendingCustomSoundFontRestore_;
