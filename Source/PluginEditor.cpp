@@ -1,10 +1,13 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Version.h"
+#include <BinaryData.h>
 
 namespace {
 constexpr int kHeaderH = 84;
 constexpr int kPad = 16;
+constexpr int kLogoSize = 44;
+constexpr int kTitleX = kPad + 4 + kLogoSize + 12;   // title text starts right of the logo
 }
 
 //==============================================================================
@@ -43,6 +46,8 @@ MidiChordDetectorAudioProcessorEditor::MidiChordDetectorAudioProcessorEditor (Mi
     websiteLink_.setColour (juce::HyperlinkButton::textColourId, Theme::muted);
     websiteLink_.setTooltip (MidiChordDetector::Version::WEBSITE);
     addAndMakeVisible (websiteLink_);
+
+    logo_ = juce::Drawable::createFromImageData (BinaryData::symbolcolordarkbg_svg, BinaryData::symbolcolordarkbg_svgSize);
 
     setResizable (true, true);
     setResizeLimits (1000, 600, 2560, 1440);
@@ -110,7 +115,12 @@ void MidiChordDetectorAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (Theme::line);
     g.fillRect (header.removeFromBottom (1));
 
-    auto title = getLocalBounds().removeFromTop (kHeaderH).reduced (kPad + 4, 0).removeFromLeft (210);
+    if (logo_ != nullptr)
+        logo_->drawWithin (g, juce::Rectangle<float> ((float) (kPad + 4), (float) (kHeaderH - kLogoSize) * 0.5f,
+                                                      (float) kLogoSize, (float) kLogoSize),
+                           juce::RectanglePlacement::centred, 1.0f);
+
+    auto title = getLocalBounds().removeFromTop (kHeaderH).withTrimmedLeft (kTitleX).removeFromLeft (210);
     g.setColour (Theme::ink);
     g.setFont (Theme::serif (24.0f, true));
     g.drawText ("Chord Detector", title.withTrimmedTop (16).withHeight (30), juce::Justification::centredLeft);
@@ -126,9 +136,9 @@ void MidiChordDetectorAudioProcessorEditor::resized()
     help_.setBounds (bounds);
 
     // Header
-    websiteLink_.setBounds (kPad + 4 + 46, 48, 110, 18);   // after "v3.2.0  ·"
+    websiteLink_.setBounds (kTitleX + 46, 48, 110, 18);   // after "v3.2.0  ·"
     auto header = bounds.removeFromTop (kHeaderH).reduced (kPad, 12);
-    header.removeFromLeft (214);
+    header.removeFromLeft (kTitleX - kPad + 186);   // logo + "Chord Detector" title
     const bool wide = getWidth() >= 1200;
     const int bw = wide ? 96 : 80;
     auto buttons = header.removeFromRight (bw * 3 + 16).withHeight (34).withY (header.getY() + 2);

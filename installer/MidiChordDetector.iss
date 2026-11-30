@@ -46,6 +46,7 @@ SolidCompression=no
 WizardStyle=modern
 UninstallDisplayName={#AppName} {#AppVersion}
 UninstallDisplayIcon={app}\{#AppName}.exe
+SetupIconFile=..\branding\icons\MidiChordDetector.ico
 CloseApplications=yes
 
 [Types]
@@ -64,6 +65,10 @@ Name: "sounds";     Description: "Download piano sounds: Salamander Grand, CP80,
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut for the standalone app"; Components: standalone; Flags: unchecked
+
+[Dirs]
+; "system" attribute makes Explorer honour the bundle's desktop.ini/Plugin.ico (VST3 plugin icon)
+Name: "{commoncf64}\VST3\{#AppName}.vst3"; Attribs: system; Components: vst3
 
 [Files]
 ; VST3 bundle - the sound libraries are installed once, in the shared folder
