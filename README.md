@@ -2,13 +2,15 @@
 
 A real-time MIDI chord detection VST3 plugin with **pattern-based interval matching** for jazz, live performance, and composition.
 
-![Version](https://img.shields.io/badge/version-3.1.0-blue)
+![Version](https://img.shields.io/badge/version-3.2.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![VST3](https://img.shields.io/badge/VST3-Instrument-green)
 
 ## Overview
 
 MIDI Chord Detector analyzes incoming MIDI notes and identifies chords in real-time using a pattern-based interval matching algorithm with 60+ chord patterns.
+
+By **K-Instruments** - [k-instruments.cloud/midi-chord-detector](https://k-instruments.cloud/midi-chord-detector/)
 
 ![MIDI Chord Detector UI](Docs/images/midi-chord-main-window.png)
 
@@ -77,7 +79,7 @@ A plugin can only read the MIDI its host sends to it - it cannot look inside oth
   - Routing an *instrument's* MIDI output does not work: most instruments (pianos, samplers) produce no MIDI output.
 - **Without the DAW:** choose **Keyboard** and pick your MIDI device in **Sources**, or choose **MIDI file**.
 
-**Tested with:** Cubase AI 13  
+**Tested with:** Cubase Pro 14, Cubase AI 13, Reaper 7  
 **Should work with:** FL Studio, Reaper, Studio One, Ableton Live, Logic Pro (via bridging)
 
 ## Installation
@@ -127,9 +129,10 @@ See [Docs/Build-macOS.md](Docs/Build-macOS.md) for full details and troubleshoot
 
 ## Troubleshooting
 
-**No MIDI detected:** Use as VST Instrument, not audio insert  
+**No MIDI detected:** Use as VST Instrument, not audio insert. Watch the lights in the **Listening to** bar - if **DAW track** never flashes, the DAW is not sending MIDI to the plugin (see [Getting MIDI in](#getting-midi-in-cubase) and **How to connect** in the plugin)  
 **No chord shown:** Play 2+ notes simultaneously  
-**Plugin missing:** Check VST3 folder path, rescan plugins
+**Plugin missing:** Check VST3 folder path, rescan plugins. The vendor is listed as **K-Instruments** (was MusicProgrammings before v3.2)  
+**Piano sounds missing:** Rerun the Lite installer with "Download piano sounds", or use the Full installer
 
 ## Documentation
 
@@ -167,8 +170,8 @@ Third-party components (JUCE, VST3 SDK, Bravura font) have their own licenses. S
 ## Credits
 
 Built with [JUCE Framework](https://juce.com/)  
-Author: Long Kelvin - [GitHub](https://github.com/LongKelvin)
+Author: Long Kelvin - [GitHub](https://github.com/LongKelvin) - [K-Instruments](https://k-instruments.cloud/midi-chord-detector/)
 
 ---
 
-**Version:** 3.1.0 | **Platform:** Windows | macOS | **Last Updated:** May 2026
+**Version:** 3.2.0 | **Platform:** Windows | macOS | **Last Updated:** November 2026
