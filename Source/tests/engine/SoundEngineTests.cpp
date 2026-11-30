@@ -126,11 +126,12 @@ TEST_CASE ("SoundEngine: sound list is fixed and named")
 {
     const char* expected[] = { "Grand Piano (SF2)", "Upright Piano (SF2)", "Electric Piano (SF2)", "Custom SoundFont",
                                "Synth Concert Grand", "Synth Bright Grand", "Synth Mellow Grand", "Synth Upright Piano",
-                               "Synth Classic Tine EP", "Synth Suitcase Tremolo EP", "Synth Bright FM EP", "Synth Reed EP" };
-    CHECK_EQ (Sound::SoundEngine::getNumSounds(), 12);
-    for (int i = 0; i < 12; ++i)
+                               "Synth Classic Tine EP", "Synth Suitcase Tremolo EP", "Synth Bright FM EP", "Synth Reed EP",
+                               "Grand Piano (SFZ)", "Electric Piano (SFZ)", "Custom SFZ" };
+    CHECK_EQ (Sound::SoundEngine::getNumSounds(), 15);
+    for (int i = 0; i < 15; ++i)
         CHECK_EQ (std::string (Sound::SoundEngine::getSoundName (i)), std::string (expected[i]));
-    CHECK_EQ (std::string (Sound::SoundEngine::getSoundName (12)), std::string (""));
+    CHECK_EQ (std::string (Sound::SoundEngine::getSoundName (15)), std::string (""));
     CHECK_EQ (Sound::SoundEngine::getDefaultSound(), 0);
 
     for (int i = 0; i < 4; ++i)

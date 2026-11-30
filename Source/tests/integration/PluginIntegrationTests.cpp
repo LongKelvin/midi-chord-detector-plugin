@@ -514,6 +514,94 @@ TEST_CASE ("SoundFonts: missing or invalid custom file falls back to the synth")
     bogus.deleteFile();
 }
 
+// =============================================================================
+// SFZ (sfizz)
+// =============================================================================
+
+TEST_CASE ("SFZ: bundled libraries load, switch instruments and play")
+{
+    using State = SoundFontManager::SlotState;
+    if (! Sound::SoundEngine::isSfzSupported())
+    {
+        std::cout << "    (skipped: built without sfizz)" << std::endl;
+        return;
+    }
+
+    Harness h;
+    h.processor.setNonRealtime (true);   // sfizz loads streamed sample data synchronously
+    setParam (h.processor, MidiChordDetectorAudioProcessor::kParamSoundOn, 1.0f);
+
+    struct Case { int sound; int sfzSlot; int expectedFiles; };
+    for (const auto& c : { Case { 12, 0, 2 }, Case { 13, 1, 3 } })
+    {
+        setParam (h.processor, MidiChordDetectorAudioProcessor::kParamSound, (float) c.sound);
+        CHECK_EQ (h.processor.getSelectedSfzSlot(), c.sfzSlot);
+        CHECK_EQ (h.processor.getSelectedSoundFontSlot(), -1);
+
+        if (SoundFontManager::findBundledSfzFiles (c.sfzSlot).isEmpty())
+        {
+            std::cout << "    (skipped: " << SoundFontManager::getBundledSfzFolder (c.sfzSlot)
+                      << " not downloaded - run setup_soundfonts.ps1)" << std::endl;
+            CHECK (playChord (h) > 0.01f);   // synth fallback
+            continue;
+        }
+
+        auto& mgr = h.processor.getSoundFontManager();
+        REQUIRE (pumpUntil ([&] { const auto st = mgr.getSfzSlotInfo (c.sfzSlot).state;
+                                  return st == State::Ready || st == State::Failed; }, 180000));
+        auto info = mgr.getSfzSlotInfo (c.sfzSlot);
+        CHECK (info.state == State::Ready);
+        CHECK_EQ (info.presetNames.size(), c.expectedFiles);
+
+        const float peak = playChord (h);
+        CHECK (peak > 0.01f);
+        CHECK (peak <= 1.0f);
+        std::cout << "    " << info.fontName << ": chord peak " << juce::Decibels::gainToDecibels (peak) << " dBFS" << std::endl;
+
+        // Switch to the next instrument/variant of the library
+        h.processor.setSfzPreset (c.sfzSlot, 1);
+        REQUIRE (pumpUntil ([&] { const auto i = mgr.getSfzSlotInfo (c.sfzSlot);
+                                  return i.state == State::Ready && i.fontName == i.presetNames[1]; }, 180000));
+        CHECK (playChord (h) > 0.01f);
+    }
+}
+
+TEST_CASE ("SFZ: custom .sfz file and state round trip")
+{
+    using State = SoundFontManager::SlotState;
+    if (! Sound::SoundEngine::isSfzSupported())
+        return;
+
+    const auto epFiles = SoundFontManager::findBundledSfzFiles (1);
+    if (epFiles.isEmpty())
+    {
+        std::cout << "    (skipped: no SFZ library available to use as a custom file)" << std::endl;
+        return;
+    }
+    const auto wurli = epFiles[epFiles.size() - 1];
+
+    juce::MemoryBlock saved;
+    {
+        Harness h;
+        h.processor.setNonRealtime (true);
+        h.processor.loadCustomSfz (wurli);
+        CHECK_EQ (rawParam (h.processor, MidiChordDetectorAudioProcessor::kParamSound),
+                  (float) MidiChordDetectorAudioProcessor::kCustomSfzSoundIndex);
+        CHECK_EQ (rawParam (h.processor, MidiChordDetectorAudioProcessor::kParamSoundOn), 1.0f);
+
+        auto& mgr = h.processor.getSoundFontManager();
+        REQUIRE (pumpUntil ([&] { return mgr.getSfzSlotInfo (SoundFontManager::kCustomSfzSlot).state == State::Ready; }, 60000));
+        CHECK_EQ (mgr.getSfzSlotInfo (SoundFontManager::kCustomSfzSlot).fontName, wurli.getFileNameWithoutExtension());
+        CHECK (playChord (h) > 0.01f);
+        h.processor.getStateInformation (saved);
+    }
+
+    MidiChordDetectorAudioProcessor q;
+    q.setStateInformation (saved.getData(), (int) saved.getSize());
+    REQUIRE (pumpUntil ([&] { return q.getSoundFontManager().getSfzSlotInfo (SoundFontManager::kCustomSfzSlot).state == State::Ready; }, 60000));
+    CHECK (q.getSoundFontManager().getCustomSfzFile() == wurli);
+}
+
 TEST_CASE ("Editor: can be created, laid out and destroyed")
 {
     Harness h;
