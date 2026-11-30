@@ -151,6 +151,23 @@ else
     fi
 fi
 
+# ── sfizz (SFZ player, optional) ──────────────────────────────────────────────
+SFIZZ_DIR="$PROJECT_DIR/Resources/sfizz"
+SFIZZ_TAG="1.2.3"
+step "Checking sfizz (SFZ support)..."
+if [[ -f "$SFIZZ_DIR/external/abseil-cpp/CMakeLists.txt" ]]; then
+    ok "sfizz found at: $SFIZZ_DIR"
+else
+    rm -rf "$SFIZZ_DIR"
+    git clone --depth 1 --branch "$SFIZZ_TAG" --recurse-submodules --shallow-submodules \
+        https://github.com/sfztools/sfizz.git "$SFIZZ_DIR" || true
+    if [[ -f "$SFIZZ_DIR/external/abseil-cpp/CMakeLists.txt" ]]; then
+        ok "sfizz ready"
+    else
+        warn "sfizz could not be fetched; SFZ support will be disabled in this build."
+    fi
+fi
+
 # ── Default SoundFonts (optional) ─────────────────────────────────────────────
 # Free FreePats SoundFonts (see THIRD_PARTY_NOTICES.md). Not fatal if missing:
 # the plugin falls back to its synthesized instruments.
@@ -190,11 +207,50 @@ fetch_soundfont() {
     ok "$name"
 }
 
+fetch_sfz_library() {
+    local name="$1" url="$2"
+    local target="$SF_DIR/$name"
+    if [[ -d "$target" ]] && find "$target" -iname '*.sfz' -print -quit | grep -q .; then
+        ok "$name already present"; return 0
+    fi
+
+    local extractor=""
+    if command -v bsdtar >/dev/null 2>&1; then extractor="bsdtar"
+    else extractor="tar"; fi          # .tar.gz / .zip (zip needs bsdtar or unzip)
+
+    local tmp; tmp="$(mktemp -d)"
+    local archive="$tmp/$(basename "$url")"
+    echo "  $url"
+    if ! curl -fSL "$url" -o "$archive"; then
+        warn "$name: download failed."; rm -rf "$tmp"; return 1
+    fi
+    mkdir -p "$tmp/x"
+    if [[ "$archive" == *.zip && "$extractor" != "bsdtar" ]] && command -v unzip >/dev/null 2>&1; then
+        unzip -q "$archive" -d "$tmp/x"
+    else
+        "$extractor" -xf "$archive" -C "$tmp/x"
+    fi
+    local entries=("$tmp/x"/*)
+    local root="$tmp/x"
+    if [[ ${#entries[@]} -eq 1 && -d "${entries[0]}" ]]; then root="${entries[0]}"; fi
+    if ! find "$root" -iname '*.sfz' -print -quit | grep -q .; then
+        warn "$name: no .sfz inside archive."; rm -rf "$tmp"; return 1
+    fi
+    rm -rf "$target"
+    mv "$root" "$target"
+    rm -rf "$tmp"
+    ok "$name"
+}
+
 step "Checking default SoundFonts..."
 mkdir -p "$SF_DIR"
 fetch_soundfont "GrandPiano-YDP.sf2"    "https://freepats.zenvoid.org/Piano/YDP-GrandPiano/YDP-GrandPiano-SF2-20160804.tar.bz2" || true
 fetch_soundfont "UprightPiano-KW.sf2"   "https://freepats.zenvoid.org/Piano/UprightPianoKW/UprightPianoKW-SF2-20220221.7z" || true
 fetch_soundfont "ElectricPiano-FM1.sf2" "https://github.com/freepats/fm-piano1/releases/download/2019-09-16/FM-Piano1-SF2-20190916.7z" || true
+if [[ "${SKIP_SFZ:-0}" != "1" ]]; then   # SKIP_SFZ=1 ./build.sh to skip the ~760 MB SFZ download
+    fetch_sfz_library "SalamanderGrandPiano" "https://freepats.zenvoid.org/Piano/SalamanderGrandPiano/SalamanderGrandPiano-SFZ+FLAC-V3+20200602.tar.gz" || true
+    fetch_sfz_library "GregSullivan-EPianos" "https://github.com/sfzinstruments/GregSullivan.E-Pianos/archive/8c3e581acda3594b553948ff0222d4f84a698376.zip" || true
+fi
 
 # ── Clean ─────────────────────────────────────────────────────────────────────
 if [[ "$DO_CLEAN" -eq 1 && -d "$BUILD_DIR" ]]; then

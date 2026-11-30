@@ -123,6 +123,23 @@ if (-not (Test-Path (Join-Path $JUCE_PATH "CMakeLists.txt"))) {
     exit 1
 }
 
+# Check/Download sfizz (SFZ player; optional — without it SFZ sounds use the synth fallback)
+$SFIZZ_PATH = Join-Path $RESOURCES_DIR "sfizz"
+$SFIZZ_TAG  = "1.2.3"
+Write-Step "Checking sfizz (SFZ support)..."
+if (Test-Path (Join-Path $SFIZZ_PATH "external\abseil-cpp\CMakeLists.txt")) {
+    Write-Success "sfizz found at: $SFIZZ_PATH"
+} else {
+    Write-ColorOutput "Cloning sfizz $SFIZZ_TAG with submodules..." "Yellow"
+    if (Test-Path $SFIZZ_PATH) { Remove-Item $SFIZZ_PATH -Recurse -Force }
+    git clone --depth 1 --branch $SFIZZ_TAG --recurse-submodules --shallow-submodules https://github.com/sfztools/sfizz.git $SFIZZ_PATH
+    if (-not (Test-Path (Join-Path $SFIZZ_PATH "external\abseil-cpp\CMakeLists.txt"))) {
+        Write-Warning-Custom "sfizz could not be fetched; SFZ support will be disabled in this build."
+    } else {
+        Write-Success "sfizz ready"
+    }
+}
+
 # Check/Download Bravura SMuFL font
 Write-Step "Checking Bravura SMuFL font..."
 $FONT_PATH = Join-Path $PROJECT_DIR "fonts\Bravura.otf"

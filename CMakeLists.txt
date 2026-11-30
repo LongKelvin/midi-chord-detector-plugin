@@ -5,6 +5,11 @@ set(PROJECT_VERSION "3.2.0")
 
 project(MidiChordDetector VERSION ${PROJECT_VERSION})
 
+# Optional SFZ support via sfizz (fetched into Resources/sfizz). sfizz uses the
+# static MSVC runtime, so the whole project does (no VC++ redistributable needed).
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MCDSfizz.cmake)
+mcd_use_static_msvc_runtime()
+
 # JUCE Framework Setup
 # Priority order:
 # 1. JUCE_DIR from command line (-DJUCE_DIR=...)
@@ -51,6 +56,8 @@ endif()
 
 message(STATUS "Using JUCE from: ${JUCE_DIR}")
 add_subdirectory(${JUCE_DIR} JUCE EXCLUDE_FROM_ALL)
+
+mcd_add_sfizz("${CMAKE_CURRENT_SOURCE_DIR}/Resources/sfizz")
 
 # Override VST3 copy destination so builds work without admin privileges.
 # Defaults to the user-level VST3 folder on Windows ($APPDATA/VST3).
@@ -159,6 +166,7 @@ target_link_libraries(MidiChordDetector
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+mcd_link_sfizz(MidiChordDetector)
 
 # C++17 required
 target_compile_features(MidiChordDetector PRIVATE cxx_std_17)
@@ -175,17 +183,24 @@ target_include_directories(MidiChordDetector
 # (Contents/Resources/SoundFonts) and next to the standalone executable.
 # Optional: without them the plugin falls back to its synthesized sounds.
 #===============================================================================
-file(GLOB MCD_SOUNDFONT_FILES "${CMAKE_CURRENT_SOURCE_DIR}/soundfonts/*.sf2")
+file(GLOB MCD_SOUNDFONT_CONTENT "${CMAKE_CURRENT_SOURCE_DIR}/soundfonts/*")
 
-if(MCD_SOUNDFONT_FILES)
-    list(LENGTH MCD_SOUNDFONT_FILES _sf_count)
-    message(STATUS "Bundling ${_sf_count} SoundFont(s) from soundfonts/")
+if(MCD_SOUNDFONT_CONTENT)
+    list(LENGTH MCD_SOUNDFONT_CONTENT _sf_count)
+    message(STATUS "Bundling ${_sf_count} SoundFont file(s)/SFZ librar(y/ies) from soundfonts/")
+
+    # copy_directory_if_different avoids re-copying ~1 GB of samples on every build
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+        set(_copy_dir_cmd copy_directory_if_different)
+    else()
+        set(_copy_dir_cmd copy_directory)
+    endif()
 
     # PRE_LINK so the files are inside the bundle before JUCE's post-build install copy
     set(_vst3_sf_dir "$<GENEX_EVAL:$<TARGET_PROPERTY:MidiChordDetector_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>/Contents/Resources/SoundFonts")
     add_custom_command(TARGET MidiChordDetector_VST3 PRE_LINK
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_vst3_sf_dir}"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MCD_SOUNDFONT_FILES} "${_vst3_sf_dir}"
+        COMMAND ${CMAKE_COMMAND} -E ${_copy_dir_cmd} "${CMAKE_CURRENT_SOURCE_DIR}/soundfonts" "${_vst3_sf_dir}"
         VERBATIM)
 
     if(APPLE)
@@ -195,7 +210,7 @@ if(MCD_SOUNDFONT_FILES)
     endif()
     add_custom_command(TARGET MidiChordDetector_Standalone POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_app_sf_dir}"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MCD_SOUNDFONT_FILES} "${_app_sf_dir}"
+        COMMAND ${CMAKE_COMMAND} -E ${_copy_dir_cmd} "${CMAKE_CURRENT_SOURCE_DIR}/soundfonts" "${_app_sf_dir}"
         VERBATIM)
 else()
     message(WARNING
@@ -309,4 +324,5 @@ if(MCD_BUILD_INTEGRATION_TESTS)
 
     target_compile_features(MidiChordDetectorIntegrationTests PRIVATE cxx_std_17)
     target_include_directories(MidiChordDetectorIntegrationTests PRIVATE Source)
+    mcd_link_sfizz(MidiChordDetectorIntegrationTests)
 endif()

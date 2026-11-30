@@ -13,6 +13,14 @@
       UprightPiano-KW.sf2     Upright Piano KW         CC0 1.0
       ElectricPiano-FM1.sf2   FM Synthesized Piano #1  CC0 1.0
 
+    plus two SFZ libraries (played through sfizz), each in its own folder:
+
+      SalamanderGrandPiano/   Salamander Grand Piano V3, SFZ+FLAC (~740 MB)  CC BY 3.0
+      GregSullivan-EPianos/   Greg Sullivan E-Pianos: CP80, Wurlitzer EP200,
+                              Pianet T, SFZ+FLAC (~22 MB)                    CC BY 3.0
+
+    Use -SkipSfz to download only the SoundFonts.
+
     Archives (.7z / .tar.bz2) are extracted with the Windows built-in tar.exe
     (bsdtar/libarchive), falling back to 7-Zip if installed.
     Called automatically by build.ps1. Missing SoundFonts are not fatal: the
@@ -24,7 +32,8 @@
 #>
 
 param(
-    [switch]$Force
+    [switch]$Force,
+    [switch]$SkipSfz
 )
 
 $ErrorActionPreference = "Stop"
@@ -57,6 +66,15 @@ $SoundFonts = @(
     @{ Name = "ElectricPiano-FM1.sf2";
        Url  = "https://github.com/freepats/fm-piano1/releases/download/2019-09-16/FM-Piano1-SF2-20190916.7z";
        Pick = "*.sf2" }
+)
+
+# SFZ libraries: the extracted folder (the one holding the .sfz files' root) becomes soundfonts/<Name>/
+$SfzLibraries = @(
+    @{ Name = "SalamanderGrandPiano";
+       Url  = "https://freepats.zenvoid.org/Piano/SalamanderGrandPiano/SalamanderGrandPiano-SFZ+FLAC-V3+20200602.tar.gz" },
+    @{ Name = "GregSullivan-EPianos";
+       # pinned commit of https://github.com/sfzinstruments/GregSullivan.E-Pianos
+       Url  = "https://github.com/sfzinstruments/GregSullivan.E-Pianos/archive/8c3e581acda3594b553948ff0222d4f84a698376.zip" }
 )
 
 function Expand-SoundFontArchive {
@@ -131,6 +149,51 @@ foreach ($sf in $SoundFonts) {
         $failed++
     } finally {
         Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+if (-not $SkipSfz) {
+    foreach ($lib in $SfzLibraries) {
+        $target = Join-Path $SF_DIR $lib.Name
+
+        if ((Test-Path $target) -and -not $Force -and
+            (Get-ChildItem -Path $target -Filter "*.sfz" -Recurse | Select-Object -First 1)) {
+            Write-OK "$($lib.Name) already present"
+            continue
+        }
+
+        Write-Step "Downloading SFZ library $($lib.Name)"
+        $archiveName = [System.IO.Path]::GetFileName(([Uri]$lib.Url).AbsolutePath)
+        $tmpRoot     = Join-Path ([System.IO.Path]::GetTempPath()) ("mcd_sfz_" + [Guid]::NewGuid().ToString("N"))
+        $archivePath = Join-Path $tmpRoot $archiveName
+        $extractDir  = Join-Path $tmpRoot "x"
+
+        try {
+            New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+            Write-Host "  $($lib.Url)" -ForegroundColor DarkGray
+            Invoke-WebRequest -Uri $lib.Url -OutFile $archivePath -UseBasicParsing
+
+            Write-Host "  Extracting..." -ForegroundColor DarkGray
+            Expand-SoundFontArchive -Archive $archivePath -Destination $extractDir
+
+            if (-not (Get-ChildItem -Path $extractDir -Filter "*.sfz" -Recurse | Select-Object -First 1)) {
+                throw "No .sfz file found inside $archiveName"
+            }
+
+            # Use the single top-level folder of the archive as the library root (if there is one)
+            $top = @(Get-ChildItem -Path $extractDir)
+            $root = if ($top.Count -eq 1 -and $top[0].PSIsContainer) { $top[0].FullName } else { $extractDir }
+
+            if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+            Move-Item -Path $root -Destination $target
+            $size = (Get-ChildItem -Path $target -Recurse -File | Measure-Object Length -Sum).Sum
+            Write-OK ("{0} ({1:N0} MB)" -f $lib.Name, ($size / 1MB))
+        } catch {
+            Write-Fail "$($lib.Name): $_"
+            $failed++
+        } finally {
+            Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 

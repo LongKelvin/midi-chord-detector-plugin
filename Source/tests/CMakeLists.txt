@@ -10,6 +10,9 @@
 cmake_minimum_required(VERSION 3.15)
 project(ChordDetectionTests VERSION 1.0.0)
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/MCDSfizz.cmake)
+mcd_use_static_msvc_runtime()
+
 # C++ Standard
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -133,6 +136,7 @@ set_target_properties(ChordDetectionTests PROPERTIES
 # =============================================================================
 set(SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 find_package(Threads REQUIRED)
+mcd_add_sfizz("${SOURCE_ROOT}/../Resources/sfizz")
 
 file(GLOB ENGINE_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/*.cpp")
 # Non-recursive on purpose: Source/midi/juce/ holds JUCE adapters.
@@ -148,6 +152,7 @@ add_executable(EngineTests
 )
 target_include_directories(EngineTests PRIVATE ${SOURCE_ROOT})
 target_link_libraries(EngineTests PRIVATE Threads::Threads)
+mcd_link_sfizz(EngineTests)
 
 # Offline renderer: writes a WAV demo of every instrument preset (listening checks).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/RenderPresets.cpp")
@@ -156,6 +161,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/RenderPresets.cpp")
         ${SOUND_ENGINE_SOURCES}
     )
     target_include_directories(RenderPresets PRIVATE ${SOURCE_ROOT})
+    mcd_link_sfizz(RenderPresets)
     list(APPEND ENGINE_TARGETS RenderPresets)
 endif()
 
