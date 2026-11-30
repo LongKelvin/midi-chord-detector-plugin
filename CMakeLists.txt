@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 # Project version - single source of truth for version numbers
-set(PROJECT_VERSION "3.1.0")
+set(PROJECT_VERSION "3.2.0")
 
 project(MidiChordDetector VERSION ${PROJECT_VERSION})
 
@@ -95,7 +95,7 @@ juce_add_plugin(MidiChordDetector
     COMPANY_NAME "MusicProgrammings"
     PLUGIN_MANUFACTURER_CODE Mprg
     PLUGIN_CODE Mcdt
-    FORMATS VST3
+    FORMATS VST3 Standalone
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT TRUE
@@ -106,22 +106,36 @@ juce_add_plugin(MidiChordDetector
     VST3_CATEGORIES "Instrument"
 )
 
+# Common MIDI pipeline (JUCE-free core + JUCE adapters) and built-in sound engine
+file(GLOB MIDI_PIPELINE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/midi/*.cpp")
+file(GLOB MIDI_JUCE_ADAPTER_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/midi/juce/*.cpp")
+file(GLOB_RECURSE SOUND_ENGINE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/sound_engine/*.cpp")
+
 # Source files
-target_sources(MidiChordDetector
-    PRIVATE
-        Source/PluginProcessor.cpp
-        Source/PluginEditor.cpp
-        # Chord detection modules
-        Source/chord_detection/detector/ChordDetector.cpp
-        Source/chord_detection/detector/ChordPatterns.cpp
-        Source/chord_detection/detector/ChordScoring.cpp
-        Source/chord_detection/detector/VoicingAnalyzer.cpp
-        Source/chord_detection/detector/ChordFormatter.cpp
-        Source/chord_detection/detector/NoteUtils.cpp
-        # UI components (shared between plugin and standalone)
-        Source/ui/ChordDisplayComponent.cpp
-        Source/ui/PianoKeyboardView.cpp
+set(MCD_PLUGIN_SOURCES
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/chord_detection/api/ChordAnalyzer.cpp
+    ${MIDI_PIPELINE_SOURCES}
+    ${MIDI_JUCE_ADAPTER_SOURCES}
+    ${SOUND_ENGINE_SOURCES}
+    Source/ui/SoundPanelComponent.cpp
+    Source/ui/MidiSourcePanelComponent.cpp
+    # Chord detection modules
+    Source/chord_detection/detector/ChordDetector.cpp
+    Source/chord_detection/detector/ChordPatterns.cpp
+    Source/chord_detection/detector/ChordScoring.cpp
+    Source/chord_detection/detector/VoicingAnalyzer.cpp
+    Source/chord_detection/detector/ChordFormatter.cpp
+    Source/chord_detection/detector/NoteUtils.cpp
+    # UI components (shared between plugin and standalone)
+    Source/ui/ChordDisplayComponent.cpp
+    Source/ui/PianoKeyboardView.cpp
 )
+target_sources(MidiChordDetector PRIVATE ${MCD_PLUGIN_SOURCES})
 
 # Compile definitions
 target_compile_definitions(MidiChordDetector
@@ -168,6 +182,9 @@ target_sources(MidiChordDetectorStandalone
     PRIVATE
         Source/standalone/Main.cpp
         Source/standalone/MainComponent.cpp
+        # Shared MIDI interpretation + snapshot-driven analysis
+        Source/midi/NoteStateTracker.cpp
+        Source/chord_detection/api/ChordAnalyzer.cpp
         # Chord detection modules
         Source/chord_detection/detector/ChordDetector.cpp
         Source/chord_detection/detector/ChordPatterns.cpp
@@ -210,3 +227,50 @@ target_include_directories(MidiChordDetectorStandalone
     PRIVATE
         Source
 )
+
+#===============================================================================
+# Plugin integration tests (JUCE-based; processor end-to-end, MIDI file loader,
+# state save/restore, editor construction). Off by default to keep plugin
+# builds fast:  cmake -B build -DMCD_BUILD_INTEGRATION_TESTS=ON
+#               cmake --build build --config Release --target MidiChordDetectorIntegrationTests
+#===============================================================================
+option(MCD_BUILD_INTEGRATION_TESTS "Build the JUCE-based plugin integration tests" OFF)
+
+if(MCD_BUILD_INTEGRATION_TESTS)
+    juce_add_console_app(MidiChordDetectorIntegrationTests
+        PRODUCT_NAME "MidiChordDetectorIntegrationTests")
+
+    target_sources(MidiChordDetectorIntegrationTests
+        PRIVATE
+            Source/tests/integration/PluginIntegrationTests.cpp
+            ${MCD_PLUGIN_SOURCES}
+    )
+
+    target_compile_definitions(MidiChordDetectorIntegrationTests
+        PRIVATE
+            JUCE_WEB_BROWSER=0
+            JUCE_USE_CURL=0
+            JUCE_DISPLAY_SPLASH_SCREEN=0
+            JUCE_REPORT_APP_USAGE=0
+            JUCE_MODAL_LOOPS_PERMITTED=1   # tests pump the message loop
+            # Plugin macros normally provided by juce_add_plugin
+            JucePlugin_Name="MIDI Chord Detector"
+            JucePlugin_WantsMidiInput=1
+            JucePlugin_ProducesMidiOutput=1
+            JucePlugin_IsMidiEffect=0
+            JucePlugin_IsSynth=1
+    )
+
+    target_link_libraries(MidiChordDetectorIntegrationTests
+        PRIVATE
+            BinaryData
+            juce::juce_audio_utils
+            juce::juce_audio_processors
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags
+    )
+
+    target_compile_features(MidiChordDetectorIntegrationTests PRIVATE cxx_std_17)
+    target_include_directories(MidiChordDetectorIntegrationTests PRIVATE Source)
+endif()
