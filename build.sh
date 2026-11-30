@@ -151,6 +151,51 @@ else
     fi
 fi
 
+# ── Default SoundFonts (optional) ─────────────────────────────────────────────
+# Free FreePats SoundFonts (see THIRD_PARTY_NOTICES.md). Not fatal if missing:
+# the plugin falls back to its synthesized instruments.
+SF_DIR="$PROJECT_DIR/soundfonts"
+fetch_soundfont() {
+    local name="$1" url="$2"
+    local target="$SF_DIR/$name"
+    [[ -f "$target" ]] && { ok "$name already present"; return 0; }
+
+    local extractor=""
+    if command -v bsdtar >/dev/null 2>&1; then extractor="bsdtar"
+    elif [[ "$(uname -s)" == "Darwin" ]]; then extractor="tar"     # macOS tar is bsdtar
+    elif command -v 7z >/dev/null 2>&1; then extractor="7z"
+    else
+        warn "$name: need bsdtar (libarchive-tools) or 7z to extract; skipping."
+        return 1
+    fi
+
+    local tmp; tmp="$(mktemp -d)"
+    local archive="$tmp/$(basename "$url")"
+    echo "  $url"
+    if ! curl -fSL "$url" -o "$archive"; then
+        warn "$name: download failed."; rm -rf "$tmp"; return 1
+    fi
+    mkdir -p "$tmp/x"
+    case "$extractor" in
+        7z) (cd "$tmp/x" && 7z x "$archive" -y >/dev/null && { ls ./*.tar >/dev/null 2>&1 && 7z x ./*.tar -y >/dev/null; true; }) ;;
+        *)  "$extractor" -xf "$archive" -C "$tmp/x" ;;
+    esac
+    local found
+    found="$(find "$tmp/x" -iname '*.sf2' -type f -exec ls -S {} + 2>/dev/null | head -n 1)"
+    if [[ -z "$found" ]]; then
+        warn "$name: no .sf2 inside archive."; rm -rf "$tmp"; return 1
+    fi
+    cp "$found" "$target"
+    rm -rf "$tmp"
+    ok "$name"
+}
+
+step "Checking default SoundFonts..."
+mkdir -p "$SF_DIR"
+fetch_soundfont "GrandPiano-YDP.sf2"    "https://freepats.zenvoid.org/Piano/YDP-GrandPiano/YDP-GrandPiano-SF2-20160804.tar.bz2" || true
+fetch_soundfont "UprightPiano-KW.sf2"   "https://freepats.zenvoid.org/Piano/UprightPianoKW/UprightPianoKW-SF2-20220221.7z" || true
+fetch_soundfont "ElectricPiano-FM1.sf2" "https://github.com/freepats/fm-piano1/releases/download/2019-09-16/FM-Piano1-SF2-20190916.7z" || true
+
 # ── Clean ─────────────────────────────────────────────────────────────────────
 if [[ "$DO_CLEAN" -eq 1 && -d "$BUILD_DIR" ]]; then
     step "Cleaning build directory..."

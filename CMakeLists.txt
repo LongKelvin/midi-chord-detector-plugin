@@ -124,6 +124,7 @@ set(MCD_PLUGIN_SOURCES
     ${SOUND_ENGINE_SOURCES}
     Source/ui/SoundPanelComponent.cpp
     Source/ui/MidiSourcePanelComponent.cpp
+    Source/plugin/SoundFontManager.cpp
     # Chord detection modules
     Source/chord_detection/detector/ChordDetector.cpp
     Source/chord_detection/detector/ChordPatterns.cpp
@@ -167,6 +168,40 @@ target_include_directories(MidiChordDetector
     PRIVATE
         Source
 )
+
+#===============================================================================
+# Default SoundFonts — fetched into soundfonts/ by setup_soundfonts.ps1 /
+# build.sh (not stored in git). Copied into the VST3 bundle
+# (Contents/Resources/SoundFonts) and next to the standalone executable.
+# Optional: without them the plugin falls back to its synthesized sounds.
+#===============================================================================
+file(GLOB MCD_SOUNDFONT_FILES "${CMAKE_CURRENT_SOURCE_DIR}/soundfonts/*.sf2")
+
+if(MCD_SOUNDFONT_FILES)
+    list(LENGTH MCD_SOUNDFONT_FILES _sf_count)
+    message(STATUS "Bundling ${_sf_count} SoundFont(s) from soundfonts/")
+
+    # PRE_LINK so the files are inside the bundle before JUCE's post-build install copy
+    set(_vst3_sf_dir "$<GENEX_EVAL:$<TARGET_PROPERTY:MidiChordDetector_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>/Contents/Resources/SoundFonts")
+    add_custom_command(TARGET MidiChordDetector_VST3 PRE_LINK
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_vst3_sf_dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MCD_SOUNDFONT_FILES} "${_vst3_sf_dir}"
+        VERBATIM)
+
+    if(APPLE)
+        set(_app_sf_dir "$<TARGET_BUNDLE_CONTENT_DIR:MidiChordDetector_Standalone>/Resources/SoundFonts")
+    else()
+        set(_app_sf_dir "$<TARGET_FILE_DIR:MidiChordDetector_Standalone>/SoundFonts")
+    endif()
+    add_custom_command(TARGET MidiChordDetector_Standalone POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_app_sf_dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MCD_SOUNDFONT_FILES} "${_app_sf_dir}"
+        VERBATIM)
+else()
+    message(WARNING
+        "No SoundFonts found in soundfonts/. The built-in instrument will use its synthesized fallback sounds.\n"
+        "Run: powershell -ExecutionPolicy Bypass -File setup_soundfonts.ps1   (or ./build.sh on macOS/Linux)")
+endif()
 
 #===============================================================================
 # Standalone Application Target (for testing/debugging)
@@ -259,6 +294,7 @@ if(MCD_BUILD_INTEGRATION_TESTS)
             JucePlugin_ProducesMidiOutput=1
             JucePlugin_IsMidiEffect=0
             JucePlugin_IsSynth=1
+            MCD_DEV_SOUNDFONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/soundfonts"
     )
 
     target_link_libraries(MidiChordDetectorIntegrationTests

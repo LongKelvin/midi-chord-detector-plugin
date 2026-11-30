@@ -139,6 +139,14 @@ if (Test-Path $FONT_PATH) {
     Write-Success "Bravura.otf ready"
 }
 
+# Check/Download default SoundFonts (optional: the plugin falls back to synthesized sounds)
+Write-Step "Checking default SoundFonts..."
+$setupSf = Join-Path $PROJECT_DIR "setup_soundfonts.ps1"
+& powershell -ExecutionPolicy Bypass -File $setupSf
+if ($LASTEXITCODE -ne 0) {
+    Write-Warning-Custom "Some SoundFonts are missing; the plugin will use its synthesized fallback sounds for them."
+}
+
 # Clean
 if ($Clean -and (Test-Path $BUILD_DIR)) {
     Write-Step "Cleaning build directory..."
