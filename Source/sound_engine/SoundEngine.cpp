@@ -1,0 +1,276 @@
+#include "SoundEngine.h"
+#include "instruments/ElectricPianoInstrument.h"
+#include "instruments/PianoInstrument.h"
+#include <algorithm>
+#include <cmath>
+
+namespace Sound {
+
+static_assert (Midi::kNumSources * Midi::kNumChannels <= VoicePool::kMaxSlots,
+               "VoicePool must have a sustain/voice slot for every (source, channel)");
+
+namespace {
+
+enum InstrumentId { kPiano = 0, kElectricPiano = 1 };
+
+struct SoundEntry
+{
+    int instrument;
+    int preset;
+    const char* name;
+};
+
+// Fixed order — this index is saved as a host parameter. Append only.
+constexpr SoundEntry kSounds[] = {
+    { kPiano,         0, "Concert Grand" },
+    { kPiano,         1, "Bright Grand" },
+    { kPiano,         2, "Mellow Grand" },
+    { kPiano,         3, "Upright Piano" },
+    { kElectricPiano, 0, "Classic Tine EP" },
+    { kElectricPiano, 1, "Suitcase Tremolo EP" },
+    { kElectricPiano, 2, "Bright FM EP" },
+    { kElectricPiano, 3, "Reed EP" },
+};
+
+constexpr int kNumSounds = static_cast<int> (sizeof (kSounds) / sizeof (kSounds[0]));
+
+constexpr float kReverbRoomSize = 0.78f;
+constexpr float kReverbDamping  = 0.45f;
+constexpr float kReverbWidth    = 1.0f;
+constexpr double kSmoothingSeconds = 0.02;
+constexpr float kSilenceThreshold = 1.0e-5f;     // -100 dBFS
+constexpr double kSilenceHoldSeconds = 0.1;
+
+} // namespace
+
+SoundEngine::SoundEngine()
+{
+    // Order must match InstrumentId.
+    instruments_.push_back (std::make_unique<PianoInstrument>());
+    instruments_.push_back (std::make_unique<ElectricPianoInstrument>());
+
+    gain_.snapTo (1.0f);
+    reverbMix_.snapTo (0.2f);
+    setSound (getDefaultSound());
+}
+
+SoundEngine::~SoundEngine() = default;
+
+int SoundEngine::getNumSounds() noexcept { return kNumSounds; }
+
+const char* SoundEngine::getSoundName (int soundIndex) noexcept
+{
+    return (soundIndex >= 0 && soundIndex < kNumSounds) ? kSounds[soundIndex].name : "";
+}
+
+void SoundEngine::prepare (double sampleRate, int maxBlockSize)
+{
+    sampleRate_ = sampleRate > 0.0 ? sampleRate : 44100.0;
+    const int blockSize = std::max (1, maxBlockSize);
+
+    for (auto& inst : instruments_)
+        inst->prepare (sampleRate_, blockSize);
+
+    reverb_.prepare (sampleRate_);
+    reverb_.setParameters (kReverbRoomSize, kReverbDamping, kReverbWidth);
+
+    gain_.prepare (sampleRate_, kSmoothingSeconds);
+    reverbMix_.prepare (sampleRate_, kSmoothingSeconds);
+    gain_.snap();
+    reverbMix_.snap();
+
+    dcL_.prepare (sampleRate_);
+    dcR_.prepare (sampleRate_);
+
+    tailSilent_ = true;
+    quietSamples_ = 0;
+    prepared_ = true;
+    setSound (sound_);
+}
+
+void SoundEngine::reset() noexcept
+{
+    for (auto& inst : instruments_)
+        inst->reset();
+    reverb_.clear();
+    dcL_.reset();
+    dcR_.reset();
+    gain_.snap();
+    reverbMix_.snap();
+    tailSilent_ = true;
+    quietSamples_ = 0;
+}
+
+void SoundEngine::setEnabled (bool enabled) noexcept
+{
+    if (enabled == enabled_)
+        return;
+    enabled_ = enabled;
+    if (! enabled_)
+        for (auto& inst : instruments_)
+            inst->releaseAll();   // natural release, tails ring out
+}
+
+void SoundEngine::setSound (int soundIndex) noexcept
+{
+    sound_ = std::clamp (soundIndex, 0, kNumSounds - 1);
+    const auto& entry = kSounds[sound_];
+    currentInstrument_ = entry.instrument;
+    instruments_[static_cast<size_t> (currentInstrument_)]->setPreset (entry.preset);
+}
+
+void SoundEngine::setVolumeDb (float dB) noexcept
+{
+    gain_.setTarget (dB <= -100.0f ? 0.0f : dsp::dbToGain (std::min (dB, 24.0f)));
+}
+
+void SoundEngine::setReverbMix (float mix01) noexcept
+{
+    reverbMix_.setTarget (std::clamp (mix01, 0.0f, 1.0f));
+}
+
+int SoundEngine::getActiveVoiceCount() const noexcept
+{
+    int n = 0;
+    for (const auto& inst : instruments_)
+        n += inst->getActiveVoiceCount();
+    return n;
+}
+
+bool SoundEngine::anyInstrumentActive() const noexcept
+{
+    for (const auto& inst : instruments_)
+        if (inst->isActive())
+            return true;
+    return false;
+}
+
+bool SoundEngine::isSilent() const noexcept
+{
+    return tailSilent_ && ! anyInstrumentActive();
+}
+
+void SoundEngine::handleEvent (const Midi::MidiEvent& e) noexcept
+{
+    const int slot = e.slot();
+
+    if (e.isNoteOn())
+    {
+        if (enabled_)
+            instruments_[static_cast<size_t> (currentInstrument_)]->noteOn (slot, e.note(), e.velocityNormalised());
+    }
+    else if (e.isNoteOff())
+    {
+        for (auto& inst : instruments_)
+            inst->noteOff (slot, e.note());
+    }
+    else if (e.isSustain())
+    {
+        for (auto& inst : instruments_)
+            inst->setSustain (slot, e.isSustainDown());
+    }
+    else if (e.isAllNotesOff())
+    {
+        for (auto& inst : instruments_)
+            inst->allNotesOff (slot);
+    }
+    else if (e.isAllSoundOff())
+    {
+        for (auto& inst : instruments_)
+            inst->allSoundOff (slot);
+    }
+}
+
+void SoundEngine::renderInstruments (float* left, float* right, int numSamples) noexcept
+{
+    if (numSamples <= 0)
+        return;
+    for (auto& inst : instruments_)
+        inst->render (left, right, numSamples);
+}
+
+void SoundEngine::process (const Midi::MidiEvent* events, int numEvents, float* left, float* right, int numSamples) noexcept
+{
+    if (numSamples <= 0)
+        return;
+
+    std::fill (left, left + numSamples, 0.0f);
+    std::fill (right, right + numSamples, 0.0f);
+
+    if (! prepared_)
+        return;
+
+    const bool activeAtStart = anyInstrumentActive();
+
+    // Sample-accurate segment rendering between events.
+    int pos = 0;
+    bool startedVoice = false;
+    for (int i = 0; i < numEvents; ++i)
+    {
+        const auto& e = events[i];
+        const int offset = std::clamp (static_cast<int> (e.sampleOffset), 0, numSamples - 1);
+        if (offset > pos)
+        {
+            renderInstruments (left + pos, right + pos, offset - pos);
+            pos = offset;
+        }
+        handleEvent (e);
+        startedVoice = startedVoice || (e.isNoteOn() && enabled_);
+    }
+    if (pos < numSamples)
+        renderInstruments (left + pos, right + pos, numSamples - pos);
+
+    if (tailSilent_ && ! activeAtStart && ! startedVoice)
+        return;   // fully idle: output stays zero, ~no CPU
+
+    if (tailSilent_)
+    {
+        // Leaving the idle state: nothing was audible, so jump straight to the
+        // current settings instead of ramping from stale values.
+        gain_.snap();
+        reverbMix_.snap();
+        tailSilent_ = false;
+    }
+
+    // Master chain.
+    float peak = 0.0f;
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float g = gain_.next();
+        const float mix = reverbMix_.next();
+        float l = left[i] * g;
+        float r = right[i] * g;
+
+        float wetL, wetR;
+        reverb_.process (l, r, wetL, wetR);
+        l += wetL * mix;
+        r += wetR * mix;
+
+        l = dsp::safetyClip (dcL_.process (l));
+        r = dsp::safetyClip (dcR_.process (r));
+
+        left[i] = l;
+        right[i] = r;
+        peak = std::max (peak, std::max (std::abs (l), std::abs (r)));
+    }
+
+    // Idle detection: no voices and the reverb tail has died away.
+    if (! anyInstrumentActive() && peak < kSilenceThreshold)
+    {
+        quietSamples_ += numSamples;
+        if (quietSamples_ >= static_cast<int> (kSilenceHoldSeconds * sampleRate_))
+        {
+            reverb_.clear();
+            dcL_.reset();
+            dcR_.reset();
+            tailSilent_ = true;
+            quietSamples_ = 0;
+        }
+    }
+    else
+    {
+        quietSamples_ = 0;
+    }
+}
+
+} // namespace Sound
