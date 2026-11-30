@@ -278,6 +278,24 @@ try {
         }
         $exitCode = 1
     }
+
+    # Engine tests (MIDI pipeline, MIDI file player, chord analyzer, sound engine)
+    Write-Host ""
+    Write-Step "Running engine tests..."
+    $engineExe = @(".\Release\EngineTests.exe", ".\EngineTests.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($engineExe) {
+        & $engineExe
+        $engineExit = $LASTEXITCODE
+        if ($engineExit -eq 0) {
+            Write-Host "   ENGINE TESTS PASSED" -ForegroundColor Green
+        } else {
+            Write-Host "   ENGINE TESTS FAILED" -ForegroundColor Red
+            $exitCode = 1
+        }
+    } else {
+        Write-Error-Custom "EngineTests executable not found!"
+        $exitCode = 1
+    }
     
     # Show summary
     Write-Host ""

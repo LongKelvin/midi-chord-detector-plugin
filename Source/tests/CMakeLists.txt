@@ -128,6 +128,54 @@ set_target_properties(ChordDetectionTests PROPERTIES
 )
 
 # =============================================================================
+# EngineTests — JUCE-free tests for the MIDI pipeline, MIDI file player,
+# chord analyzer and built-in sound engine (self-registering TEST_CASEs).
+# =============================================================================
+set(SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+find_package(Threads REQUIRED)
+
+file(GLOB ENGINE_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/*.cpp")
+# Non-recursive on purpose: Source/midi/juce/ holds JUCE adapters.
+file(GLOB MIDI_PIPELINE_SOURCES CONFIGURE_DEPENDS "${SOURCE_ROOT}/midi/*.cpp")
+file(GLOB_RECURSE SOUND_ENGINE_SOURCES CONFIGURE_DEPENDS "${SOURCE_ROOT}/sound_engine/*.cpp")
+
+add_executable(EngineTests
+    ${ENGINE_TEST_SOURCES}
+    ${MIDI_PIPELINE_SOURCES}
+    ${SOUND_ENGINE_SOURCES}
+    ${SOURCE_ROOT}/chord_detection/api/ChordAnalyzer.cpp
+    ${CHORD_DETECTION_SOURCES}
+)
+target_include_directories(EngineTests PRIVATE ${SOURCE_ROOT})
+target_link_libraries(EngineTests PRIVATE Threads::Threads)
+
+# Offline renderer: writes a WAV demo of every instrument preset (listening checks).
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/RenderPresets.cpp")
+    add_executable(RenderPresets
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/RenderPresets.cpp
+        ${SOUND_ENGINE_SOURCES}
+    )
+    target_include_directories(RenderPresets PRIVATE ${SOURCE_ROOT})
+    list(APPEND ENGINE_TARGETS RenderPresets)
+endif()
+
+foreach(tgt EngineTests ${ENGINE_TARGETS})
+    if(WIN32)
+        target_compile_definitions(${tgt} PRIVATE _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+    endif()
+    if(MSVC)
+        target_compile_options(${tgt} PRIVATE /W4 /utf-8)
+    else()
+        target_compile_options(${tgt} PRIVATE -Wall -Wextra)
+    endif()
+    set_target_properties(${tgt} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/Debug"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/Release"
+    )
+endforeach()
+
+# =============================================================================
 # Build Summary
 # =============================================================================
 
