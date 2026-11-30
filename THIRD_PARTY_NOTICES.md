@@ -27,3 +27,18 @@ VST is a registered trademark of Steinberg Media Technologies GmbH.
 - **License:** SIL Open Font License 1.1, https://openfontlicense.org
 
 The font may be bundled and embedded in software, but it may not be sold on its own. The OFL copyright notice and license must accompany any distribution of the font.
+
+## Default SoundFonts (FreePats project)
+
+- **Website:** https://freepats.zenvoid.org
+- **Location:** `soundfonts/` (downloaded by `setup_soundfonts.ps1` / `build.sh`, not stored in git); copied into the VST3 bundle (`Contents/Resources/SoundFonts`) and next to the standalone executable
+
+| File | Instrument | License |
+|---|---|---|
+| `GrandPiano-YDP.sf2` | YDP Grand Piano (2016-08-04) | [Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| `UprightPiano-KW.sf2` | Upright Piano KW (2022-02-21) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain dedication) |
+| `ElectricPiano-FM1.sf2` | FM Synthesized Piano #1 (2019-09-16) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain dedication) |
+
+**Attribution for YDP Grand Piano (CC BY 3.0):** samples from Zenph Studios via the OLPC sound sample library and Dr. Richard Boulanger @ cSounds.com; SoundFont and modifications produced by roberto@zenvoid.org for the FreePats project (https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html). The SoundFont is redistributed unmodified.
+
+FM Synthesized Piano #1 was recorded from the Hexter DX7 emulator (https://smbolton.com/hexter.html) by the FreePats project.
