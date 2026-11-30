@@ -21,7 +21,7 @@ MIDI Chord Detector analyzes incoming MIDI notes and identifies chords in real-t
 - Optional built-in instrument: SoundFont (.sf2) and SFZ (.sfz, via sfizz) player with bundled Grand, Upright and Electric Pianos (incl. Salamander Grand and CP80/Wurlitzer/Pianet SFZ), plus your own .sf2/.sfz files
 - MIDI file player with track selection, loop and DAW-tempo sync
 - Detect from DAW MIDI, a MIDI device, a MIDI file, or all of them
-- Toggleable panels: Sources, Sound, Keyboard, Notation (grand staff), Active Notes Monitor
+- Musician-first UI: lead-sheet chord symbol, notes coloured by chord function (root / 3rd / 5th / 7th / extension) on note chips, grand staff and keyboard, a strip of recently played chords, and a "Listening to" bar with a live activity light per MIDI source
 
 **Note:** This is a **VST3 Instrument** (not MIDI FX) for compatibility with Cubase AI/Elements and other DAWs.
 
@@ -65,6 +65,17 @@ MIDI Chord Detector analyzes incoming MIDI notes and identifies chords in real-t
 1. **Load Plugin** - Add "MIDI Chord Detector" as a VST3 Instrument
 2. **Route MIDI** - Connect MIDI output to a sound-generating instrument
 3. **Play** - Chord names display in real-time as you play
+
+### Getting MIDI in (Cubase)
+
+A plugin can only read the MIDI its host sends to it - it cannot look inside other tracks. The **Listening to** bar shows a light per source that flashes whenever MIDI arrives, and **How to connect** in the plugin repeats these steps.
+
+- **Play live:** record-enable the track that feeds MIDI Chord Detector. To hear your piano and see chords at once, record-enable both tracks - Cubase sends the keyboard to every record-enabled track.
+- **Follow another track (e.g. a recorded piano part):**
+  - Cubase Pro / Artist: on the piano's MIDI track, add a **MIDI Send** to MIDI Chord Detector.
+  - Any Cubase: set the piano MIDI track's output to MIDI Chord Detector, then add a MIDI track with input *MIDI Chord Detector* and output your piano instrument (monitor on). Chord Detector passes MIDI through unchanged.
+  - Routing an *instrument's* MIDI output does not work: most instruments (pianos, samplers) produce no MIDI output.
+- **Without the DAW:** choose **Keyboard** and pick your MIDI device in **Sources**, or choose **MIDI file**.
 
 **Tested with:** Cubase AI 13  
 **Should work with:** FL Studio, Reaper, Studio One, Ableton Live, Logic Pro (via bridging)
