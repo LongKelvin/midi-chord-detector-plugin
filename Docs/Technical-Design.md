@@ -82,50 +82,36 @@ This plugin is intentionally a **VST3 Instrument**, not a MIDI Effect. This is a
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### Internal Data Flow
+### Internal Data Flow (v3.2)
+
+Since v3.2 every MIDI source goes through one pipeline. Full design:
+[`Docs/MIDI-Sources-and-Instrument-Engine-Design.md`](MIDI-Sources-and-Instrument-Engine-Design.md).
 
 ```text
-┌─────────────────────────────────────────────────────────────────┐
-│                    PluginProcessor                              │
-│                    (Audio Thread)                               │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│   MIDI Input ──► Note Tracking ──► ChordDetector                │
-│   (Note On/Off,     (active notes,      (pattern matching,     │
-│    Sustain CC)      pitch classes)       scoring)              │
-│                                           │                     │
-│                                           ▼                     │
-│                                    ChordCandidate               │
-│                                           │                     │
-│                              (atomic swap to UI thread)         │
-│                                           │                     │
-└───────────────────────────────────────────│─────────────────────┘
-                                            │
-                                            ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                    PluginEditor                                 │
-│                    (UI Thread)                                  │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│   ChordDisplayComponent                                         │
-│   ┌───────────────────────────────────────────┐                │
-│   │                                           │                │
-│   │           Cmaj7/E                         │                │
-│   │                                           │                │
-│   │   Confidence: 0.85  |  Root Position     │                │
-│   └───────────────────────────────────────────┘                │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
+                 ┌──────────────── PluginProcessor::processBlock (audio thread) ─────────────────┐
+ host/DAW MIDI ──┤                                                                               │
+ MIDI device  ───┤──► MidiEventBuffer ──► NoteStateTracker ──[MidiFilter]──► NoteStatePublisher ═══╪══╗
+ (SpscQueue)     │    (sample-accurate,   (per source+channel,                  (seqlock)        │  ║
+ MIDI file    ───┤     source-tagged)      sustain, CC120/123)                                   │  ║
+ (MidiFilePlayer)│          │                                                                    │  ║
+                 │          ├──► Sound::SoundEngine ──► audio out (optional built-in instrument) │  ║
+                 │          └──► MIDI out (host pass-through + file/device events)               │  ║
+                 └───────────────────────────────────────────────────────────────────────────────┘  ║
+                                                                                                    ║
+ PluginEditor timer (message thread) ◄── ChordAnalyzer (ChordDetector) ◄════════════════════════════╝
 ```
+
+Chord detection (which allocates) runs on the **message thread** from the
+published 128-note snapshot, so `processBlock` is allocation- and lock-free.
 
 ### Thread Model
 
 | Thread | Components | Communication |
 |--------|-----------|---------------|
-| Audio Thread | PluginProcessor, ChordDetector | Lock-free, no allocations |
-| UI Thread | PluginEditor, ChordDisplayComponent | Reads atomic chord pointer |
+| Audio thread | `processBlock`, `MidiFilePlayer`, `NoteStateTracker`, `SoundEngine` | No allocations, locks or I/O |
+| MIDI device thread | `MidiDeviceInput` callback | Pushes into `SpscQueue` (wait-free) |
+| Message/UI thread | Editor, panels, `ChordAnalyzer`, MIDI file loading, device open/close | Reads `NoteStatePublisher`; hands MIDI files over via `RealtimeHandoff` |
 
-Cross-thread communication uses atomic pointers for the current chord. No mutexes or locks are used.
 
 ---
 
@@ -149,26 +135,34 @@ midi-chord-detector-plugin/
 │   ├── PluginEditor.cpp/.h     # JUCE UI editor
 │   ├── chord_detection/
 │   │   ├── api/
-│   │   │   └── JuceChordDetector.h     # JUCE wrapper
-│   │   └── detector/
+│   │   │   ├── ChordAnalyzer.h/.cpp    # Snapshot-driven analysis (UI thread)
+│   │   │   └── JuceChordDetector.h     # Legacy JUCE wrapper
+│   │   └── detector/                   # JUCE-free algorithm core
 │   │       ├── ChordDetector.h/.cpp    # Main orchestrator
-│   │       ├── ChordPattern.h          # Pattern structure
 │   │       ├── ChordPatterns.h/.cpp    # 60+ patterns
 │   │       ├── ChordScoring.h/.cpp     # Scoring engine
-│   │       ├── ChordCandidate.h        # Result structure
-│   │       ├── VoicingAnalyzer.h/.cpp  # Voicing classification
-│   │       ├── ChordFormatter.h/.cpp   # Display formatting
-│   │       ├── NoteUtils.h/.cpp        # Utilities
-│   │       └── ChordTypes.h            # Enums & constants
-│   ├── ui/
-│   │   └── ChordDisplayComponent.h/.cpp # Chord display UI
-│   ├── standalone/
-│   │   ├── Main.cpp                    # Standalone app entry
-│   │   └── MainComponent.h/.cpp        # Standalone UI
+│   │       └── ...                     # Voicing, formatting, note utils
+│   ├── midi/                           # JUCE-free common MIDI pipeline
+│   │   ├── MidiEvent.h, MidiEventBuffer.h, NoteMask.h
+│   │   ├── NoteStateTracker.h/.cpp     # The single MIDI note/sustain interpretation
+│   │   ├── NoteStatePublisher.h        # Seqlock audio → UI
+│   │   ├── SpscQueue.h, RealtimeHandoff.h
+│   │   ├── MidiSequence.h/.cpp         # Parsed MIDI file model
+│   │   ├── MidiFilePlayer.h/.cpp       # Sample-accurate file playback / host sync
+│   │   └── juce/                       # JUCE adapters: conversion, MidiFileLoader, MidiDeviceInput
+│   ├── sound_engine/                   # JUCE-free built-in instrument engine
+│   │   ├── SoundEngine, Instrument, VoicePool, Voice
+│   │   ├── dsp/                        # Sine table, reverb, filters
+│   │   └── instruments/                # PianoInstrument, ElectricPianoInstrument
+│   ├── ui/                             # Shared components + SOUND / SOURCES panels
+│   ├── standalone/                     # Debug standalone app (MIDI device → chord log)
 │   └── tests/
-│       ├── ChordDetectionTests.cpp     # Unit tests
-│       ├── CMakeLists.txt              # Test build config
-│       └── chord_tests.json            # Test data
+│       ├── ChordDetectionTests.cpp     # Detector unit tests
+│       ├── CMakeLists.txt              # Test build config (ChordDetectionTests, EngineTests, RenderPresets)
+│       ├── chord_tests.json            # Test data
+│       ├── engine/                     # EngineTests: MIDI pipeline, file player, analyzer, sound engine
+│       ├── integration/                # JUCE plugin integration tests (-DMCD_BUILD_INTEGRATION_TESTS=ON)
+│       └── tools/RenderPresets.cpp     # Renders every instrument preset to WAV
 └── build/                      # CMake build output (gitignored)
 ```
 
@@ -190,28 +184,31 @@ midi-chord-detector-plugin/
 
 **File:** `PluginProcessor.h/.cpp`
 
-Main JUCE audio processor for the VST3 plugin.
+Main JUCE audio processor (VST3 + Standalone formats).
 
 **Responsibilities:**
 
-- Receive MIDI events from host
-- Track note on/off and sustain pedal (CC64)
-- Trigger chord detection on note changes
-- Pass MIDI through unchanged (for downstream instruments)
-- Communicate chord results to UI thread atomically
+- Merge host, device and MIDI-file events into one sample-accurate `MidiEventBuffer`
+- Feed every event to `NoteStateTracker`; publish the filtered note set (detect source + channel) via `NoteStatePublisher`
+- Render the optional built-in instrument (`Sound::SoundEngine`)
+- Pass host MIDI through unchanged; optionally append file/device events to MIDI out
+- Own parameters (`AudioProcessorValueTreeState`) and persist state (incl. MIDI file path, track, device)
+- Run `ChordAnalyzer` on the message thread when the editor asks for the chord
 
 **Key Methods:**
 
 ```cpp
-void processBlock(AudioBuffer<float>&, MidiBuffer& midiMessages);
-void processMidiMessage(const MidiMessage& message);
-std::shared_ptr<ChordCandidate> getCurrentChord() const;
+void processBlock(AudioBuffer<float>&, MidiBuffer& midiMessages);      // audio thread
+std::shared_ptr<ChordCandidate> getCurrentChord();                     // message thread
+std::vector<int> getCurrentNotes();                                    // message thread
+bool loadMidiFile(const juce::File&, juce::String& error);             // message thread
+bool openMidiDevice(const juce::String& id, juce::String& error);     // message thread
 ```
 
 **Real-Time Safety:**
-- No allocations in processBlock
-- Atomic pointer for UI communication
-- Pre-allocated chord buffers
+- No allocations, locks or I/O in processBlock (all buffers sized in prepareToPlay)
+- Chord detection is off the audio thread (seqlock snapshot → `ChordAnalyzer`)
+- MIDI files reach the audio thread through `RealtimeHandoff` (deleted on the message thread)
 
 ### 4.2 ChordDetector
 
