@@ -77,7 +77,7 @@ Rendered render (Sound::SoundEngine& engine, std::vector<TimedEvent> events, int
     return out;
 }
 
-std::unique_ptr<Sound::SoundEngine> makeEngine (double sr = 48000.0, int block = 512, int sound = 0, float reverb = 0.0f)
+std::unique_ptr<Sound::SoundEngine> makeEngine (double sr = 48000.0, int block = 512, int sound = 4, float reverb = 0.0f)
 {
     auto engine = std::make_unique<Sound::SoundEngine>();
     engine->prepare (sr, block);
@@ -124,13 +124,20 @@ constexpr int64_t S (double seconds) { return static_cast<int64_t> (seconds * kS
 
 TEST_CASE ("SoundEngine: sound list is fixed and named")
 {
-    CHECK_EQ (Sound::SoundEngine::getNumSounds(), 8);
-    CHECK_EQ (std::string (Sound::SoundEngine::getSoundName (0)), std::string ("Concert Grand"));
-    CHECK_EQ (std::string (Sound::SoundEngine::getSoundName (3)), std::string ("Upright Piano"));
-    CHECK_EQ (std::string (Sound::SoundEngine::getSoundName (4)), std::string ("Classic Tine EP"));
-    CHECK_EQ (std::string (Sound::SoundEngine::getSoundName (7)), std::string ("Reed EP"));
-    CHECK_EQ (std::string (Sound::SoundEngine::getSoundName (8)), std::string (""));
+    const char* expected[] = { "Grand Piano (SF2)", "Upright Piano (SF2)", "Electric Piano (SF2)", "Custom SoundFont",
+                               "Synth Concert Grand", "Synth Bright Grand", "Synth Mellow Grand", "Synth Upright Piano",
+                               "Synth Classic Tine EP", "Synth Suitcase Tremolo EP", "Synth Bright FM EP", "Synth Reed EP" };
+    CHECK_EQ (Sound::SoundEngine::getNumSounds(), 12);
+    for (int i = 0; i < 12; ++i)
+        CHECK_EQ (std::string (Sound::SoundEngine::getSoundName (i)), std::string (expected[i]));
+    CHECK_EQ (std::string (Sound::SoundEngine::getSoundName (12)), std::string (""));
     CHECK_EQ (Sound::SoundEngine::getDefaultSound(), 0);
+
+    for (int i = 0; i < 4; ++i)
+        CHECK_EQ (Sound::SoundEngine::getSoundFontSlot (i), i);
+    for (int i = 4; i < 12; ++i)
+        CHECK_EQ (Sound::SoundEngine::getSoundFontSlot (i), -1);
+    CHECK_EQ (Sound::SoundEngine::getSoundFontSlot (-1), -1);
 }
 
 TEST_CASE ("SoundEngine: note-on produces signal for every sound")
@@ -146,7 +153,7 @@ TEST_CASE ("SoundEngine: note-on produces signal for every sound")
 
 TEST_CASE ("SoundEngine: note-off decays to silence")
 {
-    for (int s : { 0, 4 })
+    for (int s : { 4, 8 })
     {
         auto engine = makeEngine (kSR, 512, s);
         auto out = render (*engine, { on (0, 60, 100), off (S (0.5), 60) }, S (3.5), 512);
@@ -171,7 +178,7 @@ TEST_CASE ("SoundEngine: sustain pedal holds notes until pedal up")
 
 TEST_CASE ("SoundEngine: note onset is sample-accurate")
 {
-    for (int s : { 0, 4 })
+    for (int s : { 4, 8 })
     {
         auto engine = makeEngine (kSR, 512, s);
         auto out = render (*engine, { on (300, 64, 110) }, 512, 512);
@@ -219,9 +226,9 @@ TEST_CASE ("SoundEngine: disabled engine ignores note-ons but finishes tails")
 
 TEST_CASE ("SoundEngine: switching sound keeps previous tails")
 {
-    auto engine = makeEngine (kSR, 512, 0);
+    auto engine = makeEngine (kSR, 512, 4);
     render (*engine, { on (0, 48, 100) }, S (0.1), 512);
-    engine->setSound (4);
+    engine->setSound (8);
     render (*engine, { on (0, 72, 100) }, S (0.1), 512);
     CHECK_EQ (engine->getActiveVoiceCount(), 2);
 
@@ -232,7 +239,7 @@ TEST_CASE ("SoundEngine: switching sound keeps previous tails")
 
 TEST_CASE ("SoundEngine: reset silences immediately")
 {
-    auto engine = makeEngine (kSR, 512, 0, 0.5f);
+    auto engine = makeEngine (kSR, 512, 4, 0.5f);
     render (*engine, { on (0, 60, 120), on (0, 64, 120) }, S (0.2), 512);
     engine->reset();
     auto out = render (*engine, {}, 1024, 512);
@@ -260,7 +267,7 @@ TEST_CASE ("SoundEngine: block sizes and sample rates")
         Rendered reference;
         for (int block : { 512, 1, 7, 64, 333 })
         {
-            auto engine = makeEngine (sr, 512, 0, 0.2f);
+            auto engine = makeEngine (sr, 512, 4, 0.2f);
             const auto len = static_cast<int64_t> (0.25 * sr);
             auto out = render (*engine, { on (0, 60, 100), on (static_cast<int64_t> (0.1 * sr), 67, 90) }, len, block);
             CHECK (out.allFinite());
@@ -281,7 +288,7 @@ TEST_CASE ("SoundEngine: block sizes and sample rates")
 
 TEST_CASE ("SoundEngine: pitch of A4 is 440 Hz (piano and EP)")
 {
-    for (int s : { 0, 4 })
+    for (int s : { 4, 8 })
     {
         auto engine = makeEngine (kSR, 512, s);
         auto out = render (*engine, { on (0, 69, 90) }, S (0.8), 512);
@@ -292,7 +299,7 @@ TEST_CASE ("SoundEngine: pitch of A4 is 440 Hz (piano and EP)")
 
 TEST_CASE ("SoundEngine: louder velocity is louder")
 {
-    for (int s : { 0, 4 })
+    for (int s : { 4, 8 })
     {
         double prev = 0.0;
         for (int vel : { 20, 60, 100, 127 })

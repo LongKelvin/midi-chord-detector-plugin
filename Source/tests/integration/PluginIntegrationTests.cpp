@@ -239,7 +239,7 @@ TEST_CASE ("Processor: built-in instrument produces audio and releases")
     Harness h;
     setParam (h.processor, MidiChordDetectorAudioProcessor::kParamSoundOn, 1.0f);
 
-    for (int sound : { 0, 4 })   // Concert Grand, Classic Tine EP
+    for (int sound : { 4, 8 })   // Synth Concert Grand, Synth Classic Tine EP
     {
         setParam (h.processor, MidiChordDetectorAudioProcessor::kParamSound, (float) sound);
         const float onPeak = std::max (h.block ({ juce::MidiMessage::noteOn (1, 60, (juce::uint8) 110),
@@ -254,9 +254,10 @@ TEST_CASE ("Processor: built-in instrument produces audio and releases")
     }
 
     // Programs map to sounds
-    h.processor.setCurrentProgram (3);
-    CHECK_EQ (h.processor.getCurrentProgram(), 3);
-    CHECK_EQ (h.processor.getProgramName (3), juce::String ("Upright Piano"));
+    h.processor.setCurrentProgram (7);
+    CHECK_EQ (h.processor.getCurrentProgram(), 7);
+    CHECK_EQ (h.processor.getProgramName (7), juce::String ("Synth Upright Piano"));
+    CHECK_EQ (h.processor.getProgramName (1), juce::String ("Upright Piano (SF2)"));
 }
 
 TEST_CASE ("Processor: mono output bus renders without crashing")
@@ -380,6 +381,137 @@ TEST_CASE ("Processor: state save/restore round trip")
               (float) MidiChordDetectorAudioProcessor::DetectAll);
 
     file.deleteFile();
+}
+
+// =============================================================================
+// SoundFonts
+// =============================================================================
+
+namespace {
+
+bool pumpUntil (std::function<bool()> condition, int timeoutMs)
+{
+    for (int waited = 0; waited < timeoutMs; waited += 20)
+    {
+        if (condition())
+            return true;
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    }
+    return condition();
+}
+
+float playChord (Harness& h)
+{
+    float peak = h.block ({ juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100),
+                            juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100),
+                            juce::MidiMessage::noteOn (1, 67, (juce::uint8) 100) });
+    peak = std::max (peak, h.run (20));
+    h.block ({ juce::MidiMessage::noteOff (1, 60), juce::MidiMessage::noteOff (1, 64), juce::MidiMessage::noteOff (1, 67) });
+    h.run (static_cast<int> (3.0 * kSampleRate / kBlock));
+    return peak;
+}
+
+} // namespace
+
+TEST_CASE ("SoundFonts: bundled SoundFonts load lazily and play")
+{
+    using State = SoundFontManager::SlotState;
+    Harness h;
+    setParam (h.processor, MidiChordDetectorAudioProcessor::kParamSoundOn, 1.0f);
+
+    for (int sound : { 0, 1, 2 })
+    {
+        setParam (h.processor, MidiChordDetectorAudioProcessor::kParamSound, (float) sound);
+        const int slot = h.processor.getSelectedSoundFontSlot();
+        CHECK_EQ (slot, sound);
+
+        if (SoundFontManager::findBundledSoundFont (slot) == juce::File())
+        {
+            std::cout << "    (skipped: " << SoundFontManager::getBundledFileName (slot)
+                      << " not downloaded - run setup_soundfonts.ps1)" << std::endl;
+            pumpUntil ([&] { return h.processor.getSoundFontManager().getSlotInfo (slot).state == State::Missing; }, 1000);
+            CHECK (h.processor.getSoundFontManager().getSlotInfo (slot).state == State::Missing);
+            CHECK (playChord (h) > 0.01f);   // synth fallback
+            continue;
+        }
+
+        REQUIRE (pumpUntil ([&] { const auto st = h.processor.getSoundFontManager().getSlotInfo (slot).state;
+                                  return st == State::Ready || st == State::Failed; }, 60000));
+        const auto info = h.processor.getSoundFontManager().getSlotInfo (slot);
+        CHECK (info.state == State::Ready);
+        CHECK (info.presetNames.size() >= 1);
+        CHECK (info.memoryBytes > 1024u * 1024u);
+
+        h.block();   // audio thread adopts the font
+        const float peak = playChord (h);
+        CHECK (peak > 0.01f);
+        CHECK (peak <= 1.0f);
+        CHECK (h.block() < 1.0e-3f);   // released and decayed
+    }
+}
+
+TEST_CASE ("SoundFonts: custom SoundFont, presets and state round trip")
+{
+    using State = SoundFontManager::SlotState;
+    const auto upright = SoundFontManager::findBundledSoundFont (1);
+    if (upright == juce::File())
+    {
+        std::cout << "    (skipped: no SoundFont available to use as a custom file)" << std::endl;
+        return;
+    }
+
+    juce::MemoryBlock saved;
+    {
+        Harness h;
+        setParam (h.processor, MidiChordDetectorAudioProcessor::kParamSoundOn, 1.0f);
+        h.processor.loadCustomSoundFont (upright);
+        CHECK_EQ (rawParam (h.processor, MidiChordDetectorAudioProcessor::kParamSound),
+                  (float) MidiChordDetectorAudioProcessor::kCustomSoundIndex);
+        CHECK_EQ (h.processor.getSelectedSoundFontSlot(), SoundFontManager::kCustomSlot);
+
+        REQUIRE (pumpUntil ([&] { return h.processor.getSoundFontManager().getSlotInfo (SoundFontManager::kCustomSlot).state == State::Ready; }, 60000));
+        const auto info = h.processor.getSoundFontManager().getSlotInfo (SoundFontManager::kCustomSlot);
+        const int lastPreset = info.presetNames.size() - 1;
+        h.processor.setSoundFontPreset (SoundFontManager::kCustomSlot, lastPreset);
+
+        h.block();
+        CHECK (playChord (h) > 0.01f);
+        h.processor.getStateInformation (saved);
+
+        // Shared cache: a second instance gets the very same font object instantly
+        juce::String error;
+        auto a = SoundFontManager::loadShared (upright, error);
+        auto b = SoundFontManager::loadShared (upright, error);
+        CHECK (a != nullptr);
+        CHECK (a == b);
+    }
+
+    MidiChordDetectorAudioProcessor q;
+    q.setStateInformation (saved.getData(), (int) saved.getSize());
+    REQUIRE (pumpUntil ([&] { return q.getSoundFontManager().getSlotInfo (SoundFontManager::kCustomSlot).state == State::Ready; }, 60000));
+    CHECK (q.getSoundFontManager().getCustomFile() == upright);
+    const auto info = q.getSoundFontManager().getSlotInfo (SoundFontManager::kCustomSlot);
+    CHECK_EQ (q.getSoundFontPreset (SoundFontManager::kCustomSlot), info.presetNames.size() - 1);
+}
+
+TEST_CASE ("SoundFonts: missing or invalid custom file falls back to the synth")
+{
+    using State = SoundFontManager::SlotState;
+    Harness h;
+    setParam (h.processor, MidiChordDetectorAudioProcessor::kParamSoundOn, 1.0f);
+
+    h.processor.loadCustomSoundFont (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                         .getChildFile ("definitely_missing_7d1e.sf2"));
+    REQUIRE (pumpUntil ([&] { return h.processor.getSoundFontManager().getSlotInfo (SoundFontManager::kCustomSlot).state == State::Missing; }, 2000));
+    CHECK (playChord (h) > 0.01f);
+
+    const auto bogus = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("mcd_bogus", ".sf2");
+    bogus.replaceWithText ("RIFF....this is not a SoundFont");
+    h.processor.loadCustomSoundFont (bogus);
+    REQUIRE (pumpUntil ([&] { return h.processor.getSoundFontManager().getSlotInfo (SoundFontManager::kCustomSlot).state == State::Failed; }, 5000));
+    CHECK (h.processor.getSoundFontManager().getSlotInfo (SoundFontManager::kCustomSlot).error.isNotEmpty());
+    CHECK (playChord (h) > 0.01f);
+    bogus.deleteFile();
 }
 
 TEST_CASE ("Editor: can be created, laid out and destroyed")

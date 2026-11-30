@@ -1,6 +1,6 @@
 // RenderPresets — offline renderer + objective checks for the built-in sounds.
 //
-//   RenderPresets [outDir]
+//   RenderPresets [outDir] [file.sf2 ...]
 //
 // For every sound: writes <outDir>/<index>_<name>.wav (48 kHz, 16-bit stereo)
 // with single notes across the range at two velocities, a sustained Cmaj7
@@ -153,7 +153,7 @@ double tone (const std::vector<float>& x, size_t from, size_t len, double freq)
 /** Seconds until the fundamental's envelope stays 60 dB below its maximum. */
 double measureT60 (int note, double seconds)
 {
-    auto e = makeEngine (0, 0.0f);
+    auto e = makeEngine (4, 0.0f)   /* Synth Concert Grand */;
     auto out = render (*e, { on (0.0, note, 100) }, S (seconds));
     const double f0 = 440.0 * std::pow (2.0, (note - 69) / 12.0);
     const double B = 5.0e-5 * std::exp (0.06 * (note - 21));
@@ -202,6 +202,8 @@ int main (int argc, char* argv[])
 
     for (int s = 0; s < Sound::SoundEngine::getNumSounds(); ++s)
     {
+        if (Sound::SoundEngine::getSoundFontSlot (s) >= 0)
+            continue;   // SoundFont sounds are rendered below, per file
         const std::string name = Sound::SoundEngine::getSoundName (s);
 
         double len = 0.0;
@@ -245,12 +247,90 @@ int main (int argc, char* argv[])
         std::printf ("  %-3s %6.2f s\n", label, measureT60 (note, secs));
 
     std::printf ("\nSpectral centroid of C4 (first 200 ms) vs velocity:\n");
-    for (int s : { 0, 1, 2, 3, 4, 6 })
+    for (int s : { 4, 5, 6, 7, 8, 10 })
     {
         std::printf ("  %-22s", Sound::SoundEngine::getSoundName (s));
         for (int vel : { 30, 64, 100, 127 })
             std::printf ("  v%-3d %6.0f Hz", vel, centroid (s, 60, vel));
         std::printf ("\n");
+    }
+
+    // ------------------------------------------------------------ SoundFont files
+    for (int argi = 2; argi < argc; ++argi)
+    {
+        const std::string path = argv[argi];
+        std::printf ("\n=== SoundFont: %s\n", path.c_str());
+
+        std::string error;
+        const auto t0 = std::chrono::steady_clock::now();
+        std::shared_ptr<const Sound::SoundFont> font (Sound::SoundFont::loadFromFile (path, error));
+        const double loadMs = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+        if (! font)
+        {
+            std::printf ("  load FAILED: %s\n", error.c_str());
+            continue;
+        }
+
+        std::printf ("  name \"%s\", %d preset(s), load %.0f ms, memory %.1f MB\n", font->getName().c_str(),
+                     font->getNumPresets(), loadMs, double (font->getMemoryBytes()) / (1024.0 * 1024.0));
+        for (int p = 0; p < font->getNumPresets() && p < 20; ++p)
+        {
+            int regions = 0;
+            font->getRegions (p, regions);
+            std::printf ("    [%d] %03d:%03d %-24s %d region(s)\n", p, font->getPresetBank (p), font->getPresetProgram (p),
+                         font->getPresetName (p).c_str(), regions);
+        }
+
+        auto makeSf = [&font] (float reverb) {
+            auto e = makeEngine (3, reverb);   // "Custom SoundFont" → slot 3
+            e->setSoundFont (3, font);
+            return e;
+        };
+
+        double len = 0.0;
+        auto demoEngine = makeSf (0.2f);
+        auto sfPhrase = demoPhrase (len);   // must run before S (len) is evaluated
+        auto demo = render (*demoEngine, sfPhrase, S (len));
+        std::string stem = std::filesystem::path (path).stem().string();
+        writeWav (outDir + "/sf2_" + stem + ".wav", demo);
+
+        std::vector<TimedEvent> chord;
+        for (int n : { 48, 52, 55, 60, 64, 67 })
+            chord.push_back (on (0.0, n, 127));
+        auto cal = makeSf (0.0f);
+        cal->setVolumeDb (-24.0f);
+        const double ffTrue = dB (peakOf (render (*cal, chord, S (1.0)))) + 24.0;
+
+        std::vector<TimedEvent> held;
+        for (int i = 0; i < 16; ++i)
+            held.push_back (on (0.0, 36 + i * 3, 100));
+        auto cpu = makeSf (0.2f);
+        const auto c0 = std::chrono::steady_clock::now();
+        render (*cpu, held, S (10.0));
+        const double cpuSecs = std::chrono::duration<double> (std::chrono::steady_clock::now() - c0).count();
+
+        auto pitchEngine = makeSf (0.0f);
+        auto a4 = render (*pitchEngine, { on (0.0, 69, 100) }, S (0.8));
+        double bestF = 0.0, bestM = -1.0;
+        for (double f = 380.0; f <= 500.0; f += 0.5)
+        {
+            const double m = tone (a4.l, static_cast<size_t> (S (0.2)), static_cast<size_t> (S (0.5)), f);
+            if (m > bestM) { bestM = m; bestF = f; }
+        }
+
+        auto decayEngine = makeSf (0.0f);
+        auto c4 = render (*decayEngine, { on (0.0, 60, 100), off (4.0, 60) }, S (5.0));
+        auto rmsDb = [&c4] (double a, double b) {
+            double s = 0.0;
+            const auto i0 = static_cast<size_t> (S (a)), i1 = static_cast<size_t> (S (b));
+            for (size_t i = i0; i < i1; ++i) s += 0.5 * (double (c4.l[i]) * c4.l[i] + double (c4.r[i]) * c4.r[i]);
+            return dB (std::sqrt (s / double (i1 - i0)));
+        };
+
+        std::printf ("  demo peak %.1f dBFS | ff6 dry true peak %.1f dBFS | CPU 16 voices %.2f%% | A4 measured %.1f Hz\n",
+                     dB (peakOf (demo)), ffTrue, cpuSecs / 10.0 * 100.0, bestF);
+        std::printf ("  held C4 RMS: 0.1-0.3 s %.1f dB, 1.9-2.1 s %.1f dB, 3.7-3.9 s %.1f dB; 0.5 s after release %.1f dB\n",
+                     rmsDb (0.1, 0.3), rmsDb (1.9, 2.1), rmsDb (3.7, 3.9), rmsDb (4.5, 4.7));
     }
 
     std::printf ("\nWAV files written to %s\n", outDir.c_str());
