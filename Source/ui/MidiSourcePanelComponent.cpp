@@ -8,12 +8,12 @@ namespace {
 constexpr int kAllTracksItemId = 1;   // track i → item id i + 2
 constexpr int kNoDeviceItemId  = 1;   // device i → item id i + 2
 
-bool isMidiFile (const juce::String& path)
+} // namespace
+
+bool MidiSourcePanelComponent::isMidiFile (const juce::String& path)
 {
     return path.endsWithIgnoreCase (".mid") || path.endsWithIgnoreCase (".midi") || path.endsWithIgnoreCase (".smf");
 }
-
-} // namespace
 
 MidiSourcePanelComponent::MidiSourcePanelComponent (MidiChordDetectorAudioProcessor& p)
     : processor_ (p)
@@ -21,27 +21,22 @@ MidiSourcePanelComponent::MidiSourcePanelComponent (MidiChordDetectorAudioProces
     using P = MidiChordDetectorAudioProcessor;
     auto& state = processor_.getParameters();
 
-    // ------------------------------------------------------------ row 1
-    PanelStyle::styleLabel (detectLabel_, "DETECT");
-    PanelStyle::styleLabel (channelLabel_, "CH");
-    PanelStyle::styleLabel (deviceLabel_, "DEVICE");
-    for (auto* l : { &detectLabel_, &channelLabel_, &deviceLabel_ })
+    PanelStyle::styleLabel (channelLabel_, "Listen on channel");
+    PanelStyle::styleLabel (deviceLabel_, "Play straight into the plugin - no DAW track needed");
+    PanelStyle::styleLabel (trackLabel_, "Track");
+    for (auto* l : { &channelLabel_, &deviceLabel_, &trackLabel_ })
         addAndMakeVisible (l);
 
-    if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (state.getParameter (P::kParamDetectSource)))
-        detectBox_.addItemList (choice->choices, 1);
     if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (state.getParameter (P::kParamMidiChannel)))
         channelBox_.addItemList (choice->choices, 1);
-    detectBox_.setTooltip ("Which MIDI source drives chord detection");
-    channelBox_.setTooltip ("Only analyse this MIDI channel (Omni = all)");
+    channelBox_.setTooltip ("Only read this MIDI channel (Omni = all channels)");
 
-    for (auto* box : { &detectBox_, &channelBox_, &deviceBox_, &trackBox_ })
+    for (auto* box : { &channelBox_, &deviceBox_, &trackBox_ })
     {
         PanelStyle::styleCombo (*box);
         addAndMakeVisible (box);
     }
 
-    detectAttachment_  = std::make_unique<ComboAttachment> (state, P::kParamDetectSource, detectBox_);
     channelAttachment_ = std::make_unique<ComboAttachment> (state, P::kParamMidiChannel, channelBox_);
 
     deviceBox_.setTooltip ("Open a MIDI input device directly from the plugin. "
@@ -66,22 +61,17 @@ MidiSourcePanelComponent::MidiSourcePanelComponent (MidiChordDetectorAudioProces
     for (auto* c : std::initializer_list<juce::Component*> { &refreshDevicesButton_, &forwardButton_, &statusLabel_ })
         addAndMakeVisible (c);
 
-    // ------------------------------------------------------------ row 2
-    PanelStyle::styleLabel (fileLabel_, "FILE");
-    PanelStyle::styleLabel (trackLabel_, "TRACK");
-    addAndMakeVisible (fileLabel_);
-    addAndMakeVisible (trackLabel_);
-
-    fileNameLabel_.setFont (juce::Font (juce::FontOptions().withHeight (12.0f)));
+    fileNameLabel_.setFont (juce::Font (juce::FontOptions().withHeight (13.0f)));
+    fileNameLabel_.setBorderSize ({ 1, 10, 1, 10 });
     fileNameLabel_.setColour (juce::Label::textColourId, juce::Colours::white);
     fileNameLabel_.setColour (juce::Label::backgroundColourId, PanelStyle::control);
     fileNameLabel_.setColour (juce::Label::outlineColourId, PanelStyle::border);
     fileNameLabel_.setMinimumHorizontalScale (0.7f);
     addAndMakeVisible (fileNameLabel_);
 
-    positionLabel_.setFont (juce::Font (juce::FontOptions().withHeight (12.0f)));
-    positionLabel_.setColour (juce::Label::textColourId, PanelStyle::accent);
-    positionLabel_.setJustificationType (juce::Justification::centred);
+    positionLabel_.setFont (juce::Font (juce::FontOptions().withHeight (13.0f)));
+    positionLabel_.setColour (juce::Label::textColourId, PanelStyle::dimText);
+    positionLabel_.setJustificationType (juce::Justification::centredRight);
     addAndMakeVisible (positionLabel_);
 
     trackBox_.setTooltip ("MIDI file track to play and analyse");
@@ -124,49 +114,86 @@ MidiSourcePanelComponent::~MidiSourcePanelComponent()
 //==============================================================================
 void MidiSourcePanelComponent::paint (juce::Graphics& g)
 {
-    PanelStyle::paintPanel (g, getLocalBounds(), "MIDI SOURCES");
+    PanelStyle::paintPanel (g, getLocalBounds(), {});
+
+    auto heading = [&g] (juce::Rectangle<int> col, const juce::String& title) {
+        PanelStyle::drawSection (g, col.withHeight (24), title);
+    };
+    heading (colKeyboard_, "MIDI keyboard");
+    heading (colFile_, "MIDI file");
+    heading (colOptions_, "Options");
+
+    g.setColour (Theme::line);
+    g.fillRect (colFile_.getX() - 16, colFile_.getY(), 1, colFile_.getHeight());
+    g.fillRect (colOptions_.getX() - 16, colOptions_.getY(), 1, colOptions_.getHeight());
 
     if (dragOver_)
     {
         g.setColour (PanelStyle::accent);
-        g.drawRect (getLocalBounds(), 2);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 12.0f, 2.0f);
     }
 }
 
 void MidiSourcePanelComponent::resized()
 {
-    auto area = getLocalBounds().reduced (8, 6).withTrimmedLeft (150);
-    const int rowHeight = (area.getHeight() - 6) / 2;
-    auto row1 = area.removeFromTop (rowHeight);
-    area.removeFromTop (6);
-    auto row2 = area.removeFromTop (rowHeight);
+    auto area = getLocalBounds().reduced (20, 14);
+    const int w = area.getWidth();
+    colKeyboard_ = area.removeFromLeft ((int) (w * 0.31f));
+    area.removeFromLeft (32);
+    colOptions_ = area.removeFromRight ((int) (w * 0.2f));
+    area.removeFromRight (32);
+    colFile_ = area;
 
-    auto place = [] (juce::Rectangle<int>& row, juce::Component& c, int width, int gapAfter = 6) {
-        c.setBounds (row.removeFromLeft (width));
-        row.removeFromLeft (gapAfter);
-    };
+    constexpr int rowH = 30, gap = 8;
 
-    place (row1, detectLabel_, 52);
-    place (row1, detectBox_, 140, 16);
-    place (row1, channelLabel_, 24);
-    place (row1, channelBox_, 76, 16);
-    place (row1, deviceLabel_, 52);
-    place (row1, deviceBox_, 240);
-    place (row1, refreshDevicesButton_, 56, 16);
-    place (row1, forwardButton_, 90, 16);
-    statusLabel_.setBounds (row1);
+    // Keyboard column
+    {
+        auto c = colKeyboard_.withTrimmedTop (28);
+        deviceLabel_.setBounds (c.removeFromTop (20));
+        c.removeFromTop (gap);
+        auto row = c.removeFromTop (rowH);
+        refreshDevicesButton_.setBounds (row.removeFromRight (80));
+        row.removeFromRight (gap);
+        deviceBox_.setBounds (row);
+        c.removeFromTop (gap);
+        statusLabel_.setBounds (c.removeFromTop (40));
+    }
 
-    place (row2, fileLabel_, 52);
-    place (row2, loadButton_, 70);
-    place (row2, ejectButton_, 60);
-    place (row2, fileNameLabel_, 220, 16);
-    place (row2, trackLabel_, 52);
-    place (row2, trackBox_, 300, 16);
-    place (row2, playButton_, 70);
-    place (row2, stopButton_, 60);
-    place (row2, loopButton_, 60);
-    place (row2, syncButton_, 90, 12);
-    positionLabel_.setBounds (row2.removeFromLeft (140));
+    // File column
+    {
+        auto c = colFile_.withTrimmedTop (28);
+        auto row1 = c.removeFromTop (rowH);
+        loadButton_.setBounds (row1.removeFromLeft (110));
+        row1.removeFromLeft (gap);
+        ejectButton_.setBounds (row1.removeFromRight (70));
+        row1.removeFromRight (gap);
+        fileNameLabel_.setBounds (row1);
+        c.removeFromTop (gap);
+
+        auto row2 = c.removeFromTop (rowH);
+        trackLabel_.setBounds (row2.removeFromLeft (44));
+        trackBox_.setBounds (row2);
+        c.removeFromTop (gap);
+
+        auto row3 = c.removeFromTop (rowH);
+        for (auto* b : { &playButton_, &stopButton_, &loopButton_ })
+        {
+            b->setBounds (row3.removeFromLeft (70));
+            row3.removeFromLeft (gap);
+        }
+        syncButton_.setBounds (row3.removeFromLeft (100));
+        positionLabel_.setBounds (row3);
+    }
+
+    // Options column
+    {
+        auto c = colOptions_.withTrimmedTop (28);
+        channelLabel_.setBounds (c.removeFromTop (20));
+        c.removeFromTop (gap);
+        channelBox_.setBounds (c.removeFromTop (rowH));
+        c.removeFromTop (gap + 4);
+        forwardButton_.setBounds (c.removeFromTop (rowH));
+    }
 }
 
 //==============================================================================
@@ -180,7 +207,7 @@ void MidiSourcePanelComponent::timerCallback()
     const bool playing = player.isPlaying();
     const bool synced = player.isSyncToHost() && info != nullptr && info->canSyncToHost;
 
-    playButton_.setButtonText (playing && ! synced ? "PAUSE" : "PLAY");
+    playButton_.setButtonText (playing && ! synced ? "Pause" : "Play");
     PanelStyle::styleButton (playButton_, playing);
     playButton_.setEnabled (info != nullptr && ! synced);
     stopButton_.setEnabled (info != nullptr && ! synced);
@@ -257,7 +284,7 @@ void MidiSourcePanelComponent::refreshFileControls()
     trackBox_.clear (juce::dontSendNotification);
     if (info == nullptr)
     {
-        fileNameLabel_.setText ("Drop a .mid file here", juce::dontSendNotification);
+        fileNameLabel_.setText ("No file - drop a .mid file here", juce::dontSendNotification);
         fileNameLabel_.setColour (juce::Label::textColourId, PanelStyle::dimText);
         trackBox_.setEnabled (false);
         ejectButton_.setEnabled (false);
@@ -293,6 +320,7 @@ void MidiSourcePanelComponent::refreshDevices()
 
     deviceBox_.clear (juce::dontSendNotification);
     deviceBox_.addItem ("None", kNoDeviceItemId);
+    deviceBox_.setTextWhenNothingSelected ("None");
     int selected = kNoDeviceItemId;
     for (int i = 0; i < devices_.size(); ++i)
     {

@@ -1,311 +1,190 @@
 #include "ChordDisplayComponent.h"
-#include "../Version.h"
+#include "ChordSymbol.h"
+#include "Theme.h"
 
 ChordDisplayComponent::ChordDisplayComponent()
-    : midiActivity_(false),
-      showDebugPanel_(false),
-      chordNameFont_(juce::Font(juce::FontOptions().withHeight(54.0f)).boldened()),
-      detailFont_(juce::Font(juce::FontOptions().withHeight(14.0f)))
 {
-    chordNameString_ = "N.C.";
-    descriptionString_ = "No Chord";
-    inversionString_ = "";
-    confidenceString_ = "";
+    setOpaque (false);
+    updateDisplayStrings();
 }
 
-ChordDisplayComponent::~ChordDisplayComponent()
+ChordDisplayComponent::~ChordDisplayComponent() = default;
+
+void ChordDisplayComponent::setMidiActivity (bool active)
 {
-}
+    // Hold the LED for a few frames so short events stay visible.
+    if (active)
+        activityHold_ = 6;
+    else if (activityHold_ > 0)
+        --activityHold_;
 
-void ChordDisplayComponent::paint (juce::Graphics& g)
-{
-    // Professional synth design background
-    g.fillAll(juce::Colour(0xff121317));
-    
-    // Border
-    g.setColour(juce::Colour(0xff252833));
-    g.drawRect(getLocalBounds(), 1);
-    
-    // MIDI Activity LED (top-right corner of the whole container)
-    auto ledRect = getLocalBounds().removeFromTop(30).removeFromRight(30).reduced(8);
-    if (midiActivity_)
+    const bool lit = activityHold_ > 0;
+    if (lit != midiActivity_)
     {
-        g.setColour(juce::Colour(0xff00ff88)); // Neon green active
-        g.fillEllipse(ledRect.toFloat());
-        g.setColour(juce::Colour(0xffa6ffa6));
-        g.drawEllipse(ledRect.toFloat().reduced(2), 1.5f);
-    }
-    else
-    {
-        g.setColour(juce::Colour(0xff1c202a)); // Dark passive
-        g.fillEllipse(ledRect.toFloat());
-        g.setColour(juce::Colour(0xff3a3f4d));
-        g.drawEllipse(ledRect.toFloat().reduced(1), 1.0f);
-    }
-
-    auto fullBounds = getLocalBounds().reduced(15);
-    
-    if (showDebugPanel_)
-    {
-        // Split: Left for Chord name, Right for Debug Info
-        float leftWidth = fullBounds.getWidth() * 0.58f;
-        auto leftArea = fullBounds.removeFromLeft(static_cast<int>(leftWidth));
-        auto rightArea = fullBounds; // remaining is Right Panel
-        
-        // --- LEFT ZONE: Main Chord Display (adaptive font for long names) ---
-        auto chordNameArea = leftArea.removeFromTop(juce::roundToInt(leftArea.getHeight() * 0.65f));
-
-        float chordFontSizeL = 54.0f;
-        int nameLenL = chordNameString_.length();
-        if (nameLenL > 8)  chordFontSizeL = 44.0f;
-        if (nameLenL > 11) chordFontSizeL = 36.0f;
-        if (nameLenL > 14) chordFontSizeL = 28.0f;
-        auto adaptiveFontL = chordNameFont_.withHeight(chordFontSizeL);
-
-        g.setFont(adaptiveFontL);
-        g.setColour(juce::Colour(0xff00d4ff).withAlpha(0.18f));
-        g.drawFittedText(chordNameString_, chordNameArea.translated(0, 1), juce::Justification::centred, 1, 0.5f);
-        g.drawFittedText(chordNameString_, chordNameArea.translated(0, -1), juce::Justification::centred, 1, 0.5f);
-
-        g.setColour(juce::Colours::white);
-        g.drawFittedText(chordNameString_, chordNameArea, juce::Justification::centred, 1, 0.5f);
-
-        leftArea.removeFromTop(5);
-
-        g.setColour(juce::Colour(0xff00d4ff));
-        g.setFont(detailFont_.boldened());
-        g.drawFittedText(descriptionString_, leftArea, juce::Justification::centredTop, 2, 0.75f);
-        
-        // Split line
-        g.setColour(juce::Colour(0xff252833));
-        g.drawLine(static_cast<float>(rightArea.getX() - 10), static_cast<float>(fullBounds.getY()),
-                   static_cast<float>(rightArea.getX() - 10), static_cast<float>(fullBounds.getBottom()), 1.5f);
-                   
-        // --- RIGHT ZONE: Technical/Info Panels ---
-        // Let's draw clean info metrics
-        int labelX = rightArea.getX() + 10;
-        int valueX = rightArea.getRight() - 10;
-        int itemY = rightArea.getY() + 15;
-        int itemHeight = 26;
-        
-        g.setFont(juce::Font(juce::FontOptions().withHeight(12.0f)).boldened());
-        
-        // Row width available for the value (right-justified)
-        int rowW = valueX - labelX;
-
-        // 1. Position / Inversion
-        g.setColour(juce::Colour(0xff5c6273));
-        g.drawText("POSITION", labelX, itemY, 100, itemHeight, juce::Justification::left);
-        g.setColour(juce::Colours::white);
-        juce::String posStr = currentChord_ ? juce::String(currentChord_->position) : "N/A";
-        g.drawFittedText(posStr, labelX, itemY, rowW, itemHeight, juce::Justification::right, 1, 0.7f);
-        
-        itemY += itemHeight;
-        
-        // 2. Voicing Type
-        g.setColour(juce::Colour(0xff5c6273));
-        g.drawText("VOICING", labelX, itemY, 100, itemHeight, juce::Justification::left);
-        g.setColour(juce::Colours::white);
-        juce::String voicingStr = "N/A";
-        if (currentChord_)
-        {
-            switch (currentChord_->voicingType)
-            {
-                case ChordDetection::VoicingType::Close: voicingStr = "Close"; break;
-                case ChordDetection::VoicingType::Open: voicingStr = "Open"; break;
-                case ChordDetection::VoicingType::Drop2: voicingStr = "Drop 2"; break;
-                case ChordDetection::VoicingType::Drop3: voicingStr = "Drop 3"; break;
-                case ChordDetection::VoicingType::Rootless: voicingStr = "Rootless"; break;
-                default: voicingStr = "Unknown"; break;
-            }
-        }
-        g.drawFittedText(voicingStr, labelX, itemY, rowW, itemHeight, juce::Justification::right, 1, 0.7f);
-        
-        itemY += itemHeight;
-        
-#if defined(DEVELOPER_DEBUG_MODE) && (DEVELOPER_DEBUG_MODE == 1)
-        // ====== DEVELOPER DEBUG BUILD =====
-        // 3. Confidence
-        g.setColour(juce::Colour(0xff5c6273));
-        g.drawText("CONFIDENCE", labelX, itemY, 100, itemHeight, juce::Justification::left);
-        g.setColour(juce::Colour(0xff00d4ff));
-        juce::String confStr = currentChord_ ? juce::String(juce::roundToInt(currentChord_->confidence * 100.0f)) + "%" : "0%";
-        g.drawFittedText(confStr, labelX, itemY, rowW, itemHeight, juce::Justification::right, 1, 0.7f);
-        
-        itemY += itemHeight;
-        
-        // 4. Score
-        g.setColour(juce::Colour(0xff5c6273));
-        g.drawText("RAW SCORE", labelX, itemY, 100, itemHeight, juce::Justification::left);
-        g.setColour(juce::Colours::white);
-        juce::String scoreStr = currentChord_ ? juce::String(currentChord_->score, 2) : "0.00";
-        g.drawFittedText(scoreStr, labelX, itemY, rowW, itemHeight, juce::Justification::right, 1, 0.7f);
-
-        itemY += itemHeight;
-
-        // 5. Active pitch classes (as raw integers)
-        g.setColour(juce::Colour(0xff5c6273));
-        g.drawText("PITCH CLASSES", labelX, itemY, 100, itemHeight, juce::Justification::left);
-        g.setColour(juce::Colour(0xffabafbc));
-        juce::String pitchesStr;
-        if (currentChord_ && !currentChord_->pitchClasses.empty())
-        {
-            for (size_t i = 0; i < currentChord_->pitchClasses.size(); ++i)
-            {
-                pitchesStr += juce::String(currentChord_->pitchClasses[i]);
-                if (i < currentChord_->pitchClasses.size() - 1)
-                    pitchesStr += ",";
-            }
-        }
-        else
-        {
-            pitchesStr = "-";
-        }
-        g.drawFittedText(pitchesStr, labelX, itemY, rowW, itemHeight, juce::Justification::right, 1, 0.7f);
-
-#else
-        // ====== DAW PRODUCTION BUILD =====
-        // 3. Root note representation
-        g.setColour(juce::Colour(0xff5c6273));
-        g.drawText("ROOT NOTE", labelX, itemY, 100, itemHeight, juce::Justification::left);
-        g.setColour(juce::Colour(0xff00d4ff));
-        juce::String rootStr = currentChord_ ? juce::String(currentChord_->rootName) : "N/A";
-        g.drawFittedText(rootStr, labelX, itemY, rowW, itemHeight, juce::Justification::right, 1, 0.7f);
-        
-        itemY += itemHeight;
-
-        // 4. Chord Degrees
-        g.setColour(juce::Colour(0xff5c6273));
-        g.drawText("INTERVALS", labelX, itemY, 100, itemHeight, juce::Justification::left);
-        g.setColour(juce::Colours::white);
-        juce::String degStr = "-";
-        if (currentChord_ && !currentChord_->degrees.empty())
-        {
-            degStr = "";
-            for (size_t i = 0; i < currentChord_->degrees.size(); ++i)
-            {
-                degStr += juce::String(currentChord_->degrees[i]);
-                if (i < currentChord_->degrees.size() - 1)
-                    degStr += ", ";
-            }
-        }
-        // Allow two lines for long interval lists (e.g. 1, b3, 5, b7, 9, 11, 13)
-        g.drawFittedText(degStr, labelX, itemY, rowW, itemHeight * 2, juce::Justification::topRight, 2, 0.8f);
-        itemY += itemHeight;
-
-        itemY += itemHeight;
-
-        // 5. Active pitches (rendered by pitch names)
-        g.setColour(juce::Colour(0xff5c6273));
-        g.drawText("PITCH HEADS", labelX, itemY, 100, itemHeight, juce::Justification::left);
-        g.setColour(juce::Colour(0xffabafbc));
-        juce::String notesPlayedStr = "-";
-        if (currentChord_ && !currentChord_->noteNames.empty())
-        {
-            notesPlayedStr = "";
-            for (size_t i = 0; i < currentChord_->noteNames.size(); ++i)
-            {
-                notesPlayedStr += juce::String(currentChord_->noteNames[i]);
-                if (i < currentChord_->noteNames.size() - 1)
-                    notesPlayedStr += ", ";
-            }
-        }
-        g.drawFittedText(notesPlayedStr, labelX, itemY, rowW, itemHeight * 2, juce::Justification::topRight, 2, 0.8f);
-#endif
-    }
-    else
-    {
-        // --- MINIMALIST CENTRALIZED ZONE ---
-        auto centerArea = fullBounds;
-        
-        // Large chord name — auto-scales font to fit any chord name length
-        auto chordNameArea = centerArea.removeFromTop(juce::roundToInt(centerArea.getHeight() * 0.65f));
-
-        // Adaptive font: shrink for long names so they never overflow
-        float chordFontSize = 54.0f;
-        int nameLen = chordNameString_.length();
-        if (nameLen > 8)  chordFontSize = 44.0f;
-        if (nameLen > 11) chordFontSize = 36.0f;
-        if (nameLen > 14) chordFontSize = 28.0f;
-        auto adaptiveFont = chordNameFont_.withHeight(chordFontSize);
-
-        // Subtle glow effect
-        g.setColour(juce::Colour(0xff00d4ff).withAlpha(0.18f));
-        g.setFont(adaptiveFont);
-        g.drawFittedText(chordNameString_, chordNameArea.translated(0, 1), juce::Justification::centred, 1, 0.5f);
-        g.drawFittedText(chordNameString_, chordNameArea.translated(0, -1), juce::Justification::centred, 1, 0.5f);
-
-        g.setColour(juce::Colours::white);
-        g.drawFittedText(chordNameString_, chordNameArea, juce::Justification::centred, 1, 0.5f);
-
-        // Spacing
-        centerArea.removeFromTop(5);
-
-        // Quality description — fitted so long types don't overflow
-        g.setColour(juce::Colour(0xff00d4ff));
-        g.setFont(detailFont_.boldened());
-        g.drawFittedText(descriptionString_, centerArea, juce::Justification::centredTop, 2, 0.75f);
+        midiActivity_ = lit;
+        repaint();
     }
 }
 
-void ChordDisplayComponent::resized()
+void ChordDisplayComponent::setChord (const std::shared_ptr<ChordDetection::ChordCandidate>& chord)
 {
-}
-
-void ChordDisplayComponent::setChord(const std::shared_ptr<ChordDetection::ChordCandidate>& chord)
-{
+    if (chord == currentChord_)
+        return;
     currentChord_ = chord;
+    updateDisplayStrings();
+    repaint();
+}
+
+void ChordDisplayComponent::setNotes (const std::vector<int>& notes)
+{
+    if (notes == notes_)
+        return;
+    notes_ = notes;
     updateDisplayStrings();
     repaint();
 }
 
 void ChordDisplayComponent::clearChord()
 {
-    currentChord_ = nullptr;
+    currentChord_.reset();
+    notes_.clear();
     updateDisplayStrings();
     repaint();
 }
 
-void ChordDisplayComponent::setDebugMode(bool show)
+void ChordDisplayComponent::setDebugMode (bool show)
 {
-    if (showDebugPanel_ != show)
-    {
-        showDebugPanel_ = show;
-        repaint();
-    }
-}
-
-void ChordDisplayComponent::setMidiActivity(bool active)
-{
-    if (midiActivity_ != active)
-    {
-        midiActivity_ = active;
-        repaint();
-    }
+    showDebugPanel_ = show;
+    repaint();
 }
 
 void ChordDisplayComponent::updateDisplayStrings()
 {
-    if (!currentChord_)
+    confidenceString_ = {};
+    if (currentChord_ == nullptr)
     {
-        chordNameString_ = "N.C.";
-        descriptionString_ = "No Chord";
-        inversionString_ = "";
-        confidenceString_ = "";
+        if (notes_.empty())
+        {
+            chordNameString_ = {};
+            descriptionString_ = "Play a chord";
+        }
+        else if (notes_.size() == 1)
+        {
+            chordNameString_ = Theme::noteName (notes_.front(), false, false);
+            descriptionString_ = "Single note - add more notes for a chord";
+        }
+        else
+        {
+            chordNameString_ = "N.C.";
+            descriptionString_ = "No chord recognised for these notes";
+        }
         return;
     }
-    
-    // Chord name
-    chordNameString_ = juce::String(currentChord_->chordName);
-    
-    // Quality description - capitalize first letter
-    std::string quality = currentChord_->chordType;
-    if (!quality.empty())
-    {
-        quality[0] = static_cast<char>(std::toupper(quality[0]));
-    }
-    descriptionString_ = juce::String(quality);
-    
-    inversionString_ = {};
-    confidenceString_ = {};
+
+    const auto& c = *currentChord_;
+    chordNameString_ = juce::String::fromUTF8 (c.chordName.c_str());
+
+    const auto symbol = ChordSymbol::parse (chordNameString_);
+    descriptionString_ = symbol.root + symbol.accidental + " " + Theme::describeType (c.chordType);
+    if (symbol.bass.isNotEmpty())
+        descriptionString_ << juce::String::fromUTF8 ("  \xc2\xb7  ") << symbol.bass << " in the bass";
+
+    confidenceString_ = "score " + juce::String (c.score, 1) + "  |  confidence "
+                        + juce::String (juce::roundToInt (c.confidence * 100.0f)) + "%  |  "
+                        + juce::String::fromUTF8 (c.position.c_str());
 }
+
+void ChordDisplayComponent::paint (juce::Graphics& g)
+{
+    auto bounds = getLocalBounds().toFloat();
+    Theme::fillCard (g, bounds, 14.0f);
+
+    auto inner = bounds.reduced (22.0f, 16.0f);
+
+    // Header row: eyebrow + MIDI LED
+    auto header = inner.removeFromTop (18.0f);
+    Theme::drawEyebrow (g, "Chord", header.toNearestInt());
+    {
+        auto led = header.removeFromRight (70.0f);
+        g.setColour (midiActivity_ ? Theme::live : Theme::faint);
+        g.fillEllipse (led.getX(), led.getCentreY() - 4.0f, 8.0f, 8.0f);
+        g.setColour (midiActivity_ ? Theme::ink : Theme::faint);
+        g.setFont (Theme::sans (11.0f, true));
+        g.drawText ("MIDI IN", led.withTrimmedLeft (14.0f), juce::Justification::centredLeft);
+    }
+
+    // Bottom: note chips
+    const float chipsH = juce::jlimit (40.0f, 64.0f, inner.getHeight() * 0.2f);
+    auto chipsArea = inner.removeFromBottom (chipsH);
+    if (showDebugPanel_ && confidenceString_.isNotEmpty())
+    {
+        g.setColour (Theme::faint);
+        g.setFont (Theme::sans (11.0f));
+        g.drawText (confidenceString_, inner.removeFromBottom (16.0f), juce::Justification::centred);
+    }
+
+    // Description line
+    auto descArea = inner.removeFromBottom (30.0f);
+    const bool hasChord = currentChord_ != nullptr;
+    g.setColour (hasChord ? Theme::muted : Theme::faint);
+    g.setFont (Theme::sans (juce::jlimit (14.0f, 19.0f, getHeight() * 0.04f)));
+    g.drawText (descriptionString_, descArea, juce::Justification::centred, true);
+
+    // The chord symbol
+    if (chordNameString_.isNotEmpty())
+    {
+        const auto parts = ChordSymbol::parse (chordNameString_);
+        const float size = ChordSymbol::fitSize (parts, inner.getWidth() * 0.92f, inner.getHeight() * 0.72f);
+        const float baseline = inner.getCentreY() + size * 0.34f;
+        const auto rootColour = hasChord ? Theme::ink : Theme::faint;
+        ChordSymbol::draw (g, parts, inner, baseline, size, rootColour,
+                           hasChord ? Theme::fnRoot : Theme::faint, hasChord ? Theme::muted : Theme::faint);
+    }
+    else
+    {
+        // Empty state: a quiet invitation, drawn as an empty lead-sheet slot
+        auto slot = inner.withSizeKeepingCentre (juce::jmin (220.0f, inner.getWidth() * 0.5f), 2.0f)
+                         .withY (inner.getCentreY() + 18.0f);
+        g.setColour (Theme::line);
+        g.fillRect (slot);
+    }
+
+    paintChips (g, chipsArea);
+}
+
+void ChordDisplayComponent::paintChips (juce::Graphics& g, juce::Rectangle<float> area)
+{
+    if (notes_.empty())
+        return;
+
+    const auto roles = Theme::rolesFor (notes_, currentChord_);
+    const bool flats = Theme::prefersFlats (currentChord_);
+    const float gap = 8.0f;
+    const float chipW = juce::jlimit (44.0f, 74.0f, (area.getWidth() - gap * (float) (roles.size() - 1)) / (float) roles.size());
+    const float totalW = chipW * (float) roles.size() + gap * (float) (roles.size() - 1);
+    float x = area.getCentreX() - totalW * 0.5f;
+    const float h = area.getHeight();
+
+    for (const auto& r : roles)
+    {
+        auto chip = juce::Rectangle<float> (x, area.getY(), chipW, h);
+        const auto col = Theme::colourOf (r.fn);
+        g.setColour (col.withAlpha (0.14f));
+        g.fillRoundedRectangle (chip, 9.0f);
+        g.setColour (col.withAlpha (0.8f));
+        g.drawRoundedRectangle (chip.reduced (0.5f), 9.0f, 1.2f);
+
+        auto top = chip.withHeight (h * 0.56f);
+        g.setColour (Theme::ink);
+        g.setFont (Theme::sans (juce::jmin (17.0f, h * 0.34f), true));
+        g.drawText (Theme::noteName (r.note, flats, true), top.translated (0.0f, 3.0f), juce::Justification::centred);
+
+        g.setColour (col);
+        g.setFont (Theme::sans (juce::jmin (14.0f, h * 0.27f), true));
+        g.drawText (r.interval.isNotEmpty() ? r.interval : juce::String::fromUTF8 ("\xc2\xb7"),
+                    chip.withTrimmedTop (h * 0.54f).withTrimmedBottom (3.0f), juce::Justification::centred);
+        x += chipW + gap;
+    }
+}
+
+void ChordDisplayComponent::resized() {}

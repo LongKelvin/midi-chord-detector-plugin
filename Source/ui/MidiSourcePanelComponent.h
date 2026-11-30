@@ -7,11 +7,12 @@
 class MidiChordDetectorAudioProcessor;
 
 /**
- * MidiSourcePanelComponent — selects what feeds chord detection and drives
- * the MIDI file player.
+ * MidiSourcePanelComponent — the "Sources" drawer.
  *
- * Row 1: detection source + channel, direct MIDI device, forward-to-MIDI-out.
- * Row 2: MIDI file load (button or drag & drop), track, transport, loop, host sync.
+ * Three columns: a MIDI keyboard opened by the plugin itself; the MIDI file
+ * player (open or drag & drop, track, transport, loop, follow DAW); options
+ * (channel filter, send file/keyboard MIDI to MIDI out). Which source drives
+ * detection is chosen in the editor header (SourceBarComponent).
  */
 class MidiSourcePanelComponent : public juce::Component,
                                  public juce::FileDragAndDropTarget,
@@ -29,12 +30,16 @@ public:
     void fileDragExit (const juce::StringArray&) override              { dragOver_ = false; repaint(); }
     void filesDropped (const juce::StringArray& files, int, int) override;
 
-    static constexpr int kPreferredHeight = 80;
+    /** Open a MIDI file (also used by drops on the main window). */
+    void loadFile (const juce::File& file);
+
+    static bool isMidiFile (const juce::String& path);
+
+    static constexpr int kPreferredHeight = 176;
 
 private:
     void timerCallback() override;
     void chooseFile();
-    void loadFile (const juce::File& file);
     void refreshFileControls();
     void refreshDevices();
     void deviceChanged();
@@ -43,28 +48,33 @@ private:
 
     MidiChordDetectorAudioProcessor& processor_;
 
-    // Row 1
-    juce::Label detectLabel_, channelLabel_, deviceLabel_;
-    juce::ComboBox detectBox_, channelBox_, deviceBox_;
-    juce::TextButton refreshDevicesButton_ { "SCAN" };
-    juce::TextButton forwardButton_ { "MIDI OUT" };
+    // Keyboard column
+    juce::Label deviceLabel_;
+    juce::ComboBox deviceBox_;
+    juce::TextButton refreshDevicesButton_ { "Rescan" };
     juce::Label statusLabel_;
 
-    // Row 2
-    juce::Label fileLabel_, trackLabel_, fileNameLabel_, positionLabel_;
-    juce::TextButton loadButton_ { "LOAD..." }, ejectButton_ { "EJECT" };
+    // File column
+    juce::Label fileNameLabel_, positionLabel_, trackLabel_;
+    juce::TextButton loadButton_ { "Open file..." }, ejectButton_ { "Eject" };
     juce::ComboBox trackBox_;
-    juce::TextButton playButton_ { "PLAY" }, stopButton_ { "STOP" };
-    juce::TextButton loopButton_ { "LOOP" }, syncButton_ { "SYNC HOST" };
+    juce::TextButton playButton_ { "Play" }, stopButton_ { "Stop" };
+    juce::TextButton loopButton_ { "Loop" }, syncButton_ { "Follow DAW" };
+
+    // Options column
+    juce::Label channelLabel_;
+    juce::ComboBox channelBox_;
+    juce::TextButton forwardButton_ { "Send to MIDI out" };
 
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
-    std::unique_ptr<ComboAttachment> detectAttachment_, channelAttachment_;
+    std::unique_ptr<ComboAttachment> channelAttachment_;
 
     std::unique_ptr<juce::FileChooser> fileChooser_;
     juce::Array<juce::MidiDeviceInfo> devices_;
     juce::String shownDeviceId_;
     const void* shownFileInfo_ = nullptr;
     bool dragOver_ = false;
+    juce::Rectangle<int> colKeyboard_, colFile_, colOptions_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MidiSourcePanelComponent)
 };

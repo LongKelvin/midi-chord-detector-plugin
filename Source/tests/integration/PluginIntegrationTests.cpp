@@ -95,6 +95,11 @@ struct Harness
     /** Runs one block with the given MIDI; returns the block's peak level. */
     float block (std::initializer_list<juce::MidiMessage> messages = {}, int offsetStep = 0)
     {
+        return block (std::vector<juce::MidiMessage> (messages), offsetStep);
+    }
+
+    float block (const std::vector<juce::MidiMessage>& messages, int offsetStep = 0)
+    {
         midi.clear();
         int offset = 0;
         for (const auto& m : messages)
@@ -607,21 +612,65 @@ TEST_CASE ("Editor: can be created, laid out and destroyed")
     Harness h;
     std::unique_ptr<juce::AudioProcessorEditor> editor (h.processor.createEditor());
     REQUIRE (editor != nullptr);
-    editor->setSize (1600, 900);
-    h.block ({ juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100),
-               juce::MidiMessage::noteOn (1, 67, (juce::uint8) 100) });
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (100);   // let timers tick
+    const int w = juce::SystemStats::getEnvironmentVariable ("MCD_SNAPSHOT_W", "1280").getIntValue();
+    const int hgt = juce::SystemStats::getEnvironmentVariable ("MCD_SNAPSHOT_H", "780").getIntValue();
+    editor->setSize (w, hgt);
+
+    // A short progression (fills "recent chords"), ending on a slash chord that is held.
+    auto playChord = [&h] (std::initializer_list<int> notes, int holdMs) {
+        std::vector<juce::MidiMessage> on, off;
+        for (int n : notes)
+        {
+            on.push_back (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100));
+            off.push_back (juce::MidiMessage::noteOff (1, n));
+        }
+        h.block (on);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (holdMs);   // let timers tick
+        return off;
+    };
+    h.block (playChord ({ 50, 60, 65, 69 }, 300));          // Dm7
+    h.block (playChord ({ 43, 59, 65, 67 }, 300));          // G7
+    h.block (playChord ({ 48, 55, 64, 70 }, 300));          // C7
+    h.block (playChord ({ 41, 57, 60, 64, 67 }, 300));      // Fmaj9
+    playChord ({ 40, 48, 55, 59, 62 }, 300);                // Cmaj9/E, held
 
     // Optional visual check: MCD_SNAPSHOT_DIR=<dir> writes editor.png
     const auto snapshotDir = juce::SystemStats::getEnvironmentVariable ("MCD_SNAPSHOT_DIR", {});
     if (snapshotDir.isNotEmpty())
     {
-        const auto image = editor->createComponentSnapshot (editor->getLocalBounds());
-        juce::File out (juce::File (snapshotDir).getChildFile ("editor.png"));
-        out.deleteFile();
-        juce::FileOutputStream stream (out);
-        juce::PNGImageFormat png;
-        CHECK (stream.openedOk() && png.writeImageToStream (image, stream));
+        auto snap = [&] (const juce::String& name) {
+            const auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+            juce::File out (juce::File (snapshotDir).getChildFile (name));
+            out.deleteFile();
+            juce::FileOutputStream stream (out);
+            juce::PNGImageFormat png;
+            CHECK (stream.openedOk() && png.writeImageToStream (image, stream));
+        };
+
+        // Clicks a (possibly nested) TextButton by its label
+        std::function<bool (juce::Component&, const juce::String&)> click = [&] (juce::Component& c, const juce::String& text) {
+            for (auto* child : c.getChildren())
+            {
+                if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText() == text)
+                {
+                    b->triggerClick();
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
+                    return true;
+                }
+                if (click (*child, text))
+                    return true;
+            }
+            return false;
+        };
+
+        snap ("editor.png");
+        CHECK (click (*editor, "Sources"));
+        snap ("editor_sources.png");
+        CHECK (click (*editor, "Sound"));
+        snap ("editor_sound.png");
+        CHECK (click (*editor, "Sound"));
+        CHECK (click (*editor, "How to connect") || click (*editor, "?"));   // "?" in the compact header
+        snap ("editor_help.png");
     }
 
     editor.reset();

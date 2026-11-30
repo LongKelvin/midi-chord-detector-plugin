@@ -3,65 +3,50 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../chord_detection/detector/ChordDetector.h"
 #include <memory>
+#include <vector>
 
 /**
- * ChordDisplayComponent - Displays detected chord information
- * 
- * Shows:
- * - Large chord name (e.g., "Cmaj7/E")
- * - Chord quality ("major", "dominant", etc.)
- * - Position/inversion type
- * - Confidence score
- * 
- * Design:
- * - Dark background with light text
- * - Large, readable font for chord name
- * - Smaller text for details
- * - Clean, professional appearance
+ * ChordDisplayComponent — the hero of the window.
+ *
+ * Shows the detected chord as a lead-sheet chord symbol, a plain-language
+ * description ("C major 9 · E in the bass"), and one chip per sounding note
+ * coloured by its function in the chord (root / 3rd / 5th / 7th / extension).
  */
 class ChordDisplayComponent : public juce::Component
 {
 public:
     ChordDisplayComponent();
     ~ChordDisplayComponent() override;
-    
+
     void paint (juce::Graphics&) override;
     void resized() override;
-    
-    void setMidiActivity(bool active);
-    
-    /**
-     * Update the displayed chord
-     * Call from UI thread when new chord is available
-     */
-    void setChord(const std::shared_ptr<ChordDetection::ChordCandidate>& chord);
-    
-    /**
-     * Clear the display (show "N.C.")
-     */
+
+    void setMidiActivity (bool active);
+
+    /** Update the displayed chord (UI thread). */
+    void setChord (const std::shared_ptr<ChordDetection::ChordCandidate>& chord);
+
+    /** Update the sounding notes (UI thread), ascending MIDI note numbers. */
+    void setNotes (const std::vector<int>& notes);
+
+    /** Clear the display. */
     void clearChord();
 
-    /**
-     * Show or hide technical debug panel on the right
-     */
-    void setDebugMode(bool show);
+    /** Show detection score/confidence (technical info). */
+    void setDebugMode (bool show);
 
 private:
     std::shared_ptr<ChordDetection::ChordCandidate> currentChord_;
-    
-    juce::Font chordNameFont_;
-    juce::Font detailFont_;
-    
-    // Cached strings to avoid allocations in paint()
+    std::vector<int> notes_;
     juce::String chordNameString_;
     juce::String descriptionString_;
-    juce::String inversionString_;
     juce::String confidenceString_;
-    
-    bool midiActivity_;
+    bool midiActivity_ = false;
+    int activityHold_ = 0;
     bool showDebugPanel_ = false;
-    
+
     void updateDisplayStrings();
-    
+    void paintChips (juce::Graphics& g, juce::Rectangle<float> area);
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChordDisplayComponent)
 };

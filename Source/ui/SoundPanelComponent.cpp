@@ -27,10 +27,10 @@ SoundPanelComponent::SoundPanelComponent (MidiChordDetectorAudioProcessor& p)
     powerButton_.onStateChange = [this] { updatePowerButton(); };
     addAndMakeVisible (powerButton_);
 
-    PanelStyle::styleLabel (soundLabel_, "SOUND");
-    PanelStyle::styleLabel (presetLabel_, "PRESET");
-    PanelStyle::styleLabel (volumeLabel_, "VOLUME");
-    PanelStyle::styleLabel (reverbLabel_, "REVERB");
+    PanelStyle::styleLabel (soundLabel_, "Instrument");
+    PanelStyle::styleLabel (presetLabel_, "Preset");
+    PanelStyle::styleLabel (volumeLabel_, "Volume");
+    PanelStyle::styleLabel (reverbLabel_, "Reverb");
     for (auto* l : { &soundLabel_, &presetLabel_, &volumeLabel_, &reverbLabel_ })
         addAndMakeVisible (l);
 
@@ -86,7 +86,7 @@ SoundPanelComponent::~SoundPanelComponent()
 void SoundPanelComponent::updatePowerButton()
 {
     const bool on = powerButton_.getToggleState();
-    powerButton_.setButtonText (on ? "SOUND ON" : "SOUND OFF");
+    powerButton_.setButtonText (on ? "Sound on" : "Sound off");
     PanelStyle::styleButton (powerButton_, on);
 }
 
@@ -148,10 +148,10 @@ void SoundPanelComponent::refreshSoundFontControls()
         case State::Empty:
         default:
             if (! powerButton_.getToggleState())
-                status = "SoundFont loads when SOUND is on";
+                status = "The sound loads when you switch it on";
             else
                 status = (isSfz ? sfzSlot == SoundFontManager::kCustomSfzSlot : sf2Slot == SoundFontManager::kCustomSlot)
-                             ? "Nothing loaded - click LOAD SF2/SFZ (synth fallback)" : "";
+                             ? "No file yet - click Load .sf2 / .sfz (using the synth meanwhile)" : "";
             break;
     }
 
@@ -213,32 +213,43 @@ void SoundPanelComponent::loadSoundFile (const juce::File& file)
 
 void SoundPanelComponent::paint (juce::Graphics& g)
 {
-    PanelStyle::paintPanel (g, getLocalBounds(), "INSTRUMENT");
+    PanelStyle::paintPanel (g, getLocalBounds(), {});
+    auto area = getLocalBounds().reduced (20, 14);
+    PanelStyle::drawSection (g, area.removeFromTop (24), "Built-in sound");
+    g.setColour (Theme::muted);
+    g.setFont (Theme::sans (13.0f));
+    g.drawText ("Hear what you play without another instrument. MIDI always passes through to the next instrument.",
+                area.removeFromTop (20), juce::Justification::centredLeft, true);
     if (dragOver_)
     {
         g.setColour (PanelStyle::accent);
-        g.drawRect (getLocalBounds(), 2);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 12.0f, 2.0f);
     }
 }
 
 void SoundPanelComponent::resized()
 {
-    auto area = getLocalBounds().reduced (8, 8).withTrimmedLeft (150);
+    auto area = getLocalBounds().reduced (20, 14).withTrimmedTop (52);
+    constexpr int rowH = 30, gap = 8;
 
-    auto place = [&area] (juce::Component& c, int width, int gapAfter = 6) {
-        c.setBounds (area.removeFromLeft (width));
-        area.removeFromLeft (gapAfter);
+    auto row1 = area.removeFromTop (rowH);
+    auto place = [] (juce::Rectangle<int>& row, juce::Component& c, int width, int gapAfter = 8) {
+        c.setBounds (row.removeFromLeft (width));
+        row.removeFromLeft (gapAfter);
     };
+    place (row1, powerButton_, 120, 20);
+    place (row1, soundLabel_, 74);
+    place (row1, soundBox_, 230, 16);
+    place (row1, presetLabel_, 52);
+    place (row1, presetBox_, 230, 16);
+    place (row1, loadButton_, 140);
 
-    place (powerButton_, 96, 14);
-    place (soundLabel_, 48);
-    place (soundBox_, 200, 12);
-    place (presetLabel_, 50);
-    place (presetBox_, 180);
-    place (loadButton_, 92, 14);
-    place (volumeLabel_, 54);
-    place (volumeSlider_, 190, 12);
-    place (reverbLabel_, 54);
-    place (reverbSlider_, 150, 12);
-    statusLabel_.setBounds (area);
+    area.removeFromTop (gap + 4);
+    auto row2 = area.removeFromTop (rowH);
+    row2.removeFromLeft (140);
+    place (row2, volumeLabel_, 74);
+    place (row2, volumeSlider_, 230, 16);
+    place (row2, reverbLabel_, 52);
+    place (row2, reverbSlider_, 230, 16);
+    statusLabel_.setBounds (row2);
 }

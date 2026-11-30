@@ -30,7 +30,7 @@ public:
     void fileDragExit (const juce::StringArray&) override              { dragOver_ = false; repaint(); }
     void filesDropped (const juce::StringArray& files, int, int) override;
 
-    static constexpr int kPreferredHeight = 44;
+    static constexpr int kPreferredHeight = 150;
 
 private:
     void timerCallback() override;
@@ -44,7 +44,7 @@ private:
     juce::TextButton powerButton_;
     juce::Label soundLabel_, presetLabel_, volumeLabel_, reverbLabel_, statusLabel_;
     juce::ComboBox soundBox_, presetBox_;
-    juce::TextButton loadButton_ { "LOAD SF2/SFZ" };
+    juce::TextButton loadButton_ { "Load .sf2 / .sfz..." };
     juce::Slider volumeSlider_, reverbSlider_;
 
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
