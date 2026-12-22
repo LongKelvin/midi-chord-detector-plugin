@@ -54,6 +54,9 @@ struct ChordCandidate {
     /// Normalized confidence (0.0 - 1.0)
     float confidence = 0.0f;
     
+    /// Other plausible names, best first (e.g. "Am7/C", "Dm9 (rootless)")
+    std::vector<std::string> alternatives;
+
     /// Position description (e.g., "Root Position", "1st Inversion", "Slash/E")
     std::string position;
     

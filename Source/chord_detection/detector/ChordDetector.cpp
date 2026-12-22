@@ -90,6 +90,68 @@ struct Reading
     bool foreignBass = false;   // spelling describes the notes above the bass only
 };
 
+constexpr float  kAlternativeCostRange    = 2.5f;
+constexpr float  kMaxAlternativeSpelling  = 1.5f;
+constexpr size_t kMaxInvertedAlternatives = 2;
+constexpr float  kMaxRootlessCost         = 1.05f;
+constexpr size_t kMinRootlessNotes        = 4;
+
+std::string rootNameOf (const Reading& r)
+{
+    return (r.spelling.third == ChordSpeller::Third::Minor ? kRootMinor : kRootMajor)[r.root];
+}
+
+bool prefersFlats (const Reading& r)
+{
+    return r.root == 5 || rootNameOf (r).find ("♭") != std::string::npos;
+}
+
+std::string noteNameIn (const Reading& r, int pc, int bassPc)
+{
+    if (r.foreignBass && pc == bassPc)
+        return kRootMajor[pc];
+    const int interval = NoteUtils::intervalBetween (r.root, pc);
+    return spellRelative (rootNameOf (r), r.root, interval, r.spelling.degree[static_cast<size_t> (interval)], prefersFlats (r));
+}
+
+/** Chord-relative bass name (D/F♯, C7/B♭), avoiding theory-only spellings like F♭ or B♯. */
+std::string slashBassName (const Reading& r, int bassPc)
+{
+    const std::string name = noteNameIn (r, bassPc, bassPc);
+    for (const char* awkward : { "F♭", "C♭", "E♯", "B♯" })
+        if (name == awkward)
+            return (prefersFlats (r) ? kRootMajor : kRootMinor)[bassPc];
+    return name;
+}
+
+/**
+ * The common rootless voicing: a 7th chord with a tension, its 3rd or 7th in
+ * the bass (F-A-C-E = Dm9, B-E-F-A = G13).
+ */
+std::string rootlessName (ChordSpeller::IntervalMask pcMask, int bassPc)
+{
+    std::string name;
+    float bestCost = kMaxRootlessCost;
+    for (int bassInterval : { 4, 3, 10, 11 })
+    {
+        const int root = NoteUtils::intervalBetween (bassInterval, bassPc);
+        if ((pcMask >> root) & 1u)
+            continue;
+        Reading r;
+        r.root = root;
+        r.spelling = ChordSpeller::spell (ChordSpeller::relativeMask (pcMask, root));
+        const auto& sp = r.spelling;
+        const bool hasThird = sp.third == ChordSpeller::Third::Major || sp.third == ChordSpeller::Third::Minor;
+        const bool hasSeventh = sp.seventh == ChordSpeller::Seventh::Major || sp.seventh == ChordSpeller::Seventh::Minor;
+        if (hasThird && hasSeventh && sp.cost < bestCost)
+        {
+            bestCost = sp.cost;
+            name = rootNameOf (r) + sp.symbol + " (rootless)";
+        }
+    }
+    return name;
+}
+
 } // namespace
 
 // ============================================================================
@@ -189,11 +251,11 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
         }
     }
 
-    // Cheapest reading wins; ties go to the shorter symbol, then the bass root.
+    // Cheapest reading wins; ties go to the shorter symbol, then the root nearest above the bass.
     std::sort (readings.begin(), readings.end(), [bassPc] (const Reading& a, const Reading& b) {
         if (std::abs (a.cost - b.cost) > 1.0e-4f) return a.cost < b.cost;
         if (a.spelling.symbol.size() != b.spelling.symbol.size()) return a.spelling.symbol.size() < b.spelling.symbol.size();
-        return (a.root == bassPc) && (b.root != bassPc);
+        return NoteUtils::intervalBetween (bassPc, a.root) < NoteUtils::intervalBetween (bassPc, b.root);
     });
 
     const Reading& best = readings.front();
@@ -202,18 +264,15 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
     // ---- build the result --------------------------------------------------
     auto candidate = std::make_shared<ChordCandidate>();
     const auto& sp = best.spelling;
-    const bool minorFamily = sp.third == ChordSpeller::Third::Minor;
 
     candidate->root = best.root;
-    candidate->rootName = (minorFamily ? kRootMinor : kRootMajor)[best.root];
+    candidate->rootName = rootNameOf (best);
     candidate->chordType = sp.description;
     candidate->quality = sp.quality;
     candidate->voicingType = VoicingAnalyzer::classifyVoicing (sortedNotes);
     candidate->noteNumbers = sortedNotes;
     candidate->pitchClasses = uniquePitchClasses;
     candidate->score = 100.0f - 10.0f * best.cost;
-
-    const bool preferFlats = candidate->rootName.find ("\xE2\x99\xAD") != std::string::npos || best.root == 5;
 
     for (int i = 0; i < kPitchClassCount; ++i)
     {
@@ -226,16 +285,8 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
             candidate->pattern.push_back (i);
     }
 
-    // A foreign bass (F♯/C) is spelled on its own, not as a degree of the upper chord.
-    auto nameOf = [&] (int pc) -> std::string {
-        if (best.foreignBass && pc == bassPc)
-            return kRootMajor[pc];
-        const int interval = NoteUtils::intervalBetween (best.root, pc);
-        return spellRelative (candidate->rootName, best.root, interval, sp.degree[static_cast<size_t> (interval)], preferFlats);
-    };
-
     for (int n : sortedNotes)
-        candidate->noteNames.push_back (nameOf (NoteUtils::midiToPitchClass (n)));
+        candidate->noteNames.push_back (noteNameIn (best, NoteUtils::midiToPitchClass (n), bassPc));
 
     // Position + slash notation
     std::string slash;
@@ -247,12 +298,7 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
     {
         const int bassInterval = NoteUtils::intervalBetween (best.root, bassPc);
         const auto& bassDegree = sp.degree[static_cast<size_t> (bassInterval)];
-        // Slash bass: keep the chord-relative letter (D/F♯, A♭/C, C7/B♭) but avoid
-        // theory-only spellings like F♭ or B♯ that read badly on a chord symbol.
-        std::string bassName = nameOf (bassPc);
-        for (const char* awkward : { "F♭", "C♭", "E♯", "B♯" })
-            if (bassName == awkward)
-                bassName = (preferFlats ? kRootMajor : kRootMinor)[bassPc];
+        const std::string bassName = slashBassName (best, bassPc);
         const bool chordToneInBass = sp.chordTone[static_cast<size_t> (bassInterval)];
         const std::string inversion = chordToneInBass ? inversionName (bassDegree) : "Slash Chord";
 
@@ -275,9 +321,28 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
     }
     candidate->chordName = candidate->rootName + sp.symbol + slash;
 
+    for (size_t i = 1; i < readings.size() && candidate->alternatives.size() < kMaxInvertedAlternatives; ++i)
+    {
+        const Reading& r = readings[i];
+        if (r.cost - best.cost > kAlternativeCostRange)
+            break;
+        if (r.root == best.root || r.spelling.cost > kMaxAlternativeSpelling)
+            continue;
+        std::string name = rootNameOf (r) + r.spelling.symbol;
+        if (r.root != bassPc && slashChordMode_ != SlashChordMode::Never)
+            name += "/" + slashBassName (r, bassPc);
+        candidate->alternatives.push_back (std::move (name));
+    }
+    if (uniquePitchClasses.size() >= kMinRootlessNotes)
+    {
+        std::string name = rootlessName (pcMask, bassPc);
+        if (! name.empty())
+            candidate->alternatives.push_back (std::move (name));
+    }
+
     // Confidence: how textbook the reading is, and how clearly it beats the
     // next-best root.
-    const float clarity = std::exp (-best.cost / 4.0f);
+    const float clarity = std::exp (-sp.cost / 4.0f);
     const float margin = std::min (1.0f, (runnerUpCost - best.cost) / 2.5f);
     candidate->confidence = std::clamp (0.55f * clarity + 0.45f * margin, 0.05f, 1.0f);
 

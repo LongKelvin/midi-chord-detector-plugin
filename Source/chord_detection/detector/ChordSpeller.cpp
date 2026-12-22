@@ -34,7 +34,7 @@ namespace Cost {
     constexpr float sixth            = 0.4f;
     constexpr float sixthNoFifth     = 2.5f;   // C-E-A is Am/C, not C6(no5)
     constexpr float susSixth         = 2.0f;
-    constexpr float alteredTriadAdds = 1.0f;   // dim/aug triad with added tones (Gaug(add11) → Cm(maj7)/G)
+    constexpr float alteredChordAdds = 4.0f;   // dim/dim7/aug triad with added tones (Edim7(add♭13) → C7♭9/E)
     constexpr float diminished7      = 0.3f;
     constexpr float susNoFifthTriad  = 1.0f;
     constexpr float bothSevenths     = 4.0f;
@@ -45,13 +45,14 @@ namespace Cost {
     constexpr float sharp9  = 0.9f;
     constexpr float eleven  = 0.4f;
     constexpr float elevenOverMajorThird = 1.2f;   // avoid note
+    constexpr float elevenOverMajor7or6  = 2.7f;   // G6(add11) → Cmaj9/G
     constexpr float sharp11 = 0.8f;
     constexpr float flat13  = 0.9f;
     constexpr float thirteen = 0.4f;
 
     constexpr float onSixthChord     = 1.2f;   // multiplier for tensions on 6 chords
     constexpr float naturalOnTriad   = 1.5f;   // multiplier: add9, add11 ...
-    constexpr float alteredOnTriad   = 3.5f;   // multiplier: add♭9, add♭13 ...
+    constexpr float alteredNonDominant = 4.0f; // multiplier: ♭9, ♯9, ♭13 belong to dominants (Em7♭13 → Cmaj9/E)
 }
 
 const char* const kFlat  = "\xE2\x99\xAD";          // ♭
@@ -207,8 +208,11 @@ Spelling spell (IntervalMask mask)
     addTension (1, std::string (kFlat) + "9", "b9", false, Cost::flat9);
     addTension (2, "9", "9", true, Cost::nine);
     addTension (3, std::string (kSharp) + "9", "#9", false, Cost::sharp9);
+    const bool elevenIsForeign = s.seventh == Seventh::Sixth || (s.third == Third::Major && s.seventh == Seventh::Major);
     addTension (5, "11", "11", true,
-                s.third == Third::Major ? Cost::elevenOverMajorThird : Cost::eleven);
+                elevenIsForeign             ? Cost::elevenOverMajor7or6
+                : s.third == Third::Major   ? Cost::elevenOverMajorThird
+                                            : Cost::eleven);
     addTension (6, std::string (kSharp) + "11", "#11", false, Cost::sharp11);
     addTension (8, std::string (kFlat) + "13", "b13", false, Cost::flat13);
     addTension (9, "13", "13", true, Cost::thirteen);
@@ -256,17 +260,21 @@ Spelling spell (IntervalMask mask)
         cost += Cost::susNoFifthTriad;
     if (extraMajor7)
         cost += Cost::bothSevenths;
-    const bool alteredTriad = s.seventh == Seventh::None
-                           && ((s.third == Third::Minor && s.fifth == Fifth::Flat)
-                               || (s.third == Third::Major && s.fifth == Fifth::Sharp));
-    if (alteredTriad && ! tensions.empty())
-        cost += Cost::alteredTriadAdds;
+    const bool diminished = s.third == Third::Minor && s.fifth == Fifth::Flat && s.seventh != Seventh::Minor;
+    const bool augmentedTriad = s.third == Third::Major && s.fifth == Fifth::Sharp && s.seventh == Seventh::None;
+    if ((diminished || augmentedTriad) && ! tensions.empty())
+        cost += Cost::alteredChordAdds;
 
+    const bool dominant = s.seventh == Seventh::Minor && s.third != Third::Minor;
+    const bool lydian = s.third == Third::Major && s.seventh == Seventh::Major;
     for (const auto& t : tensions)
     {
-        if (hasSeventh)                         cost += t.cost;
-        else if (s.seventh == Seventh::Sixth)   cost += t.cost * Cost::onSixthChord;
-        else                                    cost += t.cost * (t.natural ? Cost::naturalOnTriad : Cost::alteredOnTriad);
+        if (! t.natural)
+            cost += t.cost * (dominant || (lydian && t.interval == 6) ? 1.0f : Cost::alteredNonDominant);
+        else if (hasSeventh)
+            cost += t.cost;
+        else
+            cost += t.cost * (s.seventh == Seventh::Sixth ? Cost::onSixthChord : Cost::naturalOnTriad);
     }
 
     // ---------------------------------------------------------------- naming

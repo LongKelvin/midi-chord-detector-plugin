@@ -17,6 +17,7 @@
   ==============================================================================
 */
 
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -407,10 +408,57 @@ std::vector<TestCase> getColorChordTests()
         makeTest("Cmaj7/E",        {"E3", "G3", "B3", "C4"}, "Cmaj7/E"),
         makeTest("Dm7/C",          {"C3", "D3", "F3", "A3"}, "Dm7/C"),
         makeTest("D7/C",           {"C3", "D3", "F#3", "A3"}, "D7/C"),
+        makeTest("Cmaj9/E",        {"E3", "G3", "B3", "C4", "D4"}, "Cmaj9/E"),
+        makeTest("Cmaj9/G",        {"G3", "B3", "C4", "D4", "E4"}, "Cmaj9/G"),
+        makeTest("C9/E",           {"E3", "G3", "Bb3", "C4", "D4"}, "C9/E"),
+        makeTest("C9/G",           {"G3", "Bb3", "C4", "D4", "E4"}, "C9/G"),
+        makeTest("C9/Bb",          {"Bb2", "C3", "D3", "E3", "G3"}, "C9/B♭"),
+        makeTest("C7b9/E",         {"E3", "G3", "Bb3", "C4", "Db4"}, "C7♭9/E"),
+        makeTest("E7b9/G#",        {"G#2", "E3", "B3", "D4", "F4"}, "E7♭9/G♯"),
+        makeTest("C7#9/Bb",        {"Bb2", "C3", "Eb3", "E3", "G3"}, "C7♯9/B♭"),
+        makeTest("C13/E",          {"E3", "G3", "A3", "Bb3", "C4", "D4"}, "C13/E"),
+        makeTest("Cmaj7#11/G",     {"G3", "B3", "C4", "E4", "F#4"}, "Cmaj7♯11/G"),
         makeTest("Cdim/Eb",        {"Eb3", "Gb3", "C4"}, "Cdim/E♭"),
         makeTest("Am7 (A bass)",   {"A2", "C3", "E3", "G3"}, "Am7"),
         makeTest("C6 (C bass)",    {"C3", "E3", "G3", "A3"}, "C6"),
     };
+}
+
+struct AlternativeTest
+{
+    const char* name;
+    std::vector<int> midiNotes;
+    const char* expected;   // nullptr: no alternatives at all
+};
+
+bool runAlternativeTests()
+{
+    const std::vector<AlternativeTest> tests = {
+        { "Rootless Dm9 (A)", {53, 57, 60, 64}, "Dm9 (rootless)" },
+        { "Rootless Dm9 (B)", {48, 52, 53, 57}, "Dm9 (rootless)" },
+        { "Rootless G13 (A)", {53, 57, 59, 64}, "G13 (rootless)" },
+        { "Rootless G13 (B)", {47, 52, 53, 57}, "G13 (rootless)" },
+        { "Rootless G7b9",    {47, 50, 53, 56}, "G7♭9 (rootless)" },
+        { "C6 = Am7/C",       {48, 52, 55, 57}, "Am7/C" },
+        { "Plain C",          {48, 52, 55},     nullptr },
+        { "Plain C/E",        {52, 55, 60},     nullptr },
+        { "Plain C7",         {48, 52, 55, 58}, nullptr },
+    };
+
+    bool allPassed = true;
+    for (const auto& t : tests)
+    {
+        const auto chord = ChordDetection::ChordDetector().detectChord(t.midiNotes);
+        bool pass = false;
+        if (chord)
+        {
+            const auto& alts = chord->alternatives;
+            pass = t.expected ? std::find(alts.begin(), alts.end(), t.expected) != alts.end() : alts.empty();
+        }
+        std::cout << (pass ? "[PASS] " : "[FAIL] ") << t.name << std::endl;
+        allPassed = allPassed && pass;
+    }
+    return allPassed;
 }
 
 // ============================================================================
@@ -461,6 +509,9 @@ int main(int argc, char* argv[])
     for (const auto& tc : getColorChordTests())
         runner.runTest(tc);
 
+    std::cout << std::endl << "--- Alternative Names ---" << std::endl;
+    const bool alternativesPassed = runAlternativeTests();
+
     // Run JSON-generated tests (if available)
 #ifdef USE_JSON_GENERATED_TESTS
     std::cout << std::endl;
@@ -474,5 +525,5 @@ int main(int argc, char* argv[])
     // Print summary
     runner.printSummary();
     
-    return runner.getFailedCount() > 0 ? 1 : 0;
+    return runner.getFailedCount() > 0 || ! alternativesPassed ? 1 : 0;
 }
