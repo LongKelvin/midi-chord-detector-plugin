@@ -179,11 +179,7 @@ public:
      */
     [[nodiscard]] juce::String getQuality() const {
         if (currentChord_) {
-            auto& patterns = detector_.getChordPatterns();
-            auto it = patterns.find(currentChord_->chordType);
-            if (it != patterns.end()) {
-                return juce::String(it->second.quality);
-            }
+            return juce::String::fromUTF8(currentChord_->quality.c_str());
         }
         return juce::String();
     }

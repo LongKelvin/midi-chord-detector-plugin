@@ -31,17 +31,21 @@ struct ChordCandidate {
     /// Root note name (e.g., "C", "F♯")
     std::string rootName;
     
-    /// Pattern type key (e.g., "major7", "minor", "dominant9")
+    /// Human-readable chord type (e.g., "major 7", "dominant 13 #11", "half-diminished 9")
     std::string chordType;
-    
+
+    /// Chord family: major, minor, dominant, diminished, half-diminished,
+    /// augmented, suspended, power
+    std::string quality;
+
     // ========================================================================
     // ANALYSIS DATA
     // ========================================================================
-    
-    /// Matched pattern intervals (from pattern definition)
+
+    /// Structural chord tones present (root, 3rd/sus, 5th, 7th/6th), semitones above the root
     std::vector<int> pattern;
-    
-    /// Detected intervals from root (actual notes played)
+
+    /// All sounding intervals above the root (0-11, ascending); parallel to `degrees`
     std::vector<int> intervals;
     
     /// Raw detection score (higher = better match)
@@ -60,7 +64,7 @@ struct ChordCandidate {
     // NOTE INFORMATION
     // ========================================================================
     
-    /// Degree labels (e.g., "R", "3", "5", "7", "♭9")
+    /// Degree label per entry of `intervals` (e.g., "R", "♭3", "5", "♭7", "♯11")
     std::vector<std::string> degrees;
     
     /// Pitch class names for each note (e.g., "C", "E", "G")

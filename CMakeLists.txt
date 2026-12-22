@@ -140,8 +140,7 @@ set(MCD_PLUGIN_SOURCES
     Source/plugin/SoundFontManager.cpp
     # Chord detection modules
     Source/chord_detection/detector/ChordDetector.cpp
-    Source/chord_detection/detector/ChordPatterns.cpp
-    Source/chord_detection/detector/ChordScoring.cpp
+    Source/chord_detection/detector/ChordSpeller.cpp
     Source/chord_detection/detector/VoicingAnalyzer.cpp
     Source/chord_detection/detector/ChordFormatter.cpp
     Source/chord_detection/detector/NoteUtils.cpp
@@ -247,8 +246,7 @@ target_sources(MidiChordDetectorStandalone
         Source/chord_detection/api/ChordAnalyzer.cpp
         # Chord detection modules
         Source/chord_detection/detector/ChordDetector.cpp
-        Source/chord_detection/detector/ChordPatterns.cpp
-        Source/chord_detection/detector/ChordScoring.cpp
+        Source/chord_detection/detector/ChordSpeller.cpp
         Source/chord_detection/detector/VoicingAnalyzer.cpp
         Source/chord_detection/detector/ChordFormatter.cpp
         Source/chord_detection/detector/NoteUtils.cpp

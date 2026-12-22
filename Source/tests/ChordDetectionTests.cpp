@@ -117,7 +117,18 @@ TestCase makeTest(const char* name, std::initializer_list<const char*> notes,
 std::string normalizeEnharmonics(const std::string& s)
 {
     std::string out = s;
-    
+
+    // Unicode accidentals → ASCII ("C7♭9" == "C7b9", "Cmaj7♯11" == "Cmaj7#11")
+    auto replaceAll = [&out] (const std::string& from, const std::string& to) {
+        size_t p = 0;
+        while ((p = out.find(from, p)) != std::string::npos) {
+            out.replace(p, from.size(), to);
+            p += to.size();
+        }
+    };
+    replaceAll("\xE2\x99\xAD", "b");
+    replaceAll("\xE2\x99\xAF", "#");
+
     // Normalize sharps to flats (canonical form)
     size_t pos = 0;
     while ((pos = out.find("A#", pos)) != std::string::npos) {
@@ -346,6 +357,62 @@ std::vector<TestCase> getAlteredChordTests()
     };
 }
 
+// Extensions, alterations and color chords — the cases a fixed pattern list
+// gets wrong. Names follow common lead-sheet practice.
+std::vector<TestCase> getColorChordTests()
+{
+    return {
+        // Dominant extensions / alterations
+        makeTest("C13",            {"C3", "E3", "Bb3", "D4", "G4", "A4"}, "C13"),
+        makeTest("C13 shell",      {"C3", "E3", "Bb3", "A4"}, "C13"),
+        makeTest("C13#11",         {"C3", "E3", "Bb3", "D4", "F#4", "A4"}, "C13♯11"),
+        makeTest("C13b9",          {"C3", "E3", "Bb3", "Db4", "G4", "A4"}, "C13♭9"),
+        makeTest("C13#9",          {"C3", "E3", "Bb3", "D#4", "A4"}, "C13♯9"),
+        makeTest("C9#11",          {"C3", "E3", "G3", "Bb3", "D4", "F#4"}, "C9♯11"),
+        makeTest("C7#11",          {"C3", "E3", "G3", "Bb3", "F#4"}, "C7♯11"),
+        makeTest("C7b5b9 voicing", {"C3", "E3", "Bb3", "Db4", "F#4"}, "C7♭5♭9"),
+        makeTest("C7b9b13",        {"C3", "E3", "Bb3", "Db4", "G4", "Ab4"}, "C7♭9♭13"),
+        makeTest("C7#5#9",         {"C3", "E3", "Bb3", "D#4", "G#4"}, "C7♯5♯9"),
+        makeTest("C7b5b9",         {"C3", "E3", "Gb3", "Bb3", "Db4"}, "C7♭5♭9"),
+        makeTest("C9#5",           {"C3", "E3", "G#3", "Bb3", "D4"}, "C9♯5"),
+        makeTest("C11",            {"C3", "E3", "G3", "Bb3", "D4", "F4"}, "C11"),
+        // Suspended
+        makeTest("C7sus4",         {"C3", "F3", "G3", "Bb3"}, "C7sus4"),
+        makeTest("C9sus4",         {"C3", "F3", "G3", "Bb3", "D4"}, "C9sus4"),
+        makeTest("C13sus4",        {"C3", "F3", "Bb3", "D4", "A4"}, "C13sus4"),
+        makeTest("C7sus4b9",       {"C3", "F3", "G3", "Bb3", "Db4"}, "C7sus4♭9"),
+        makeTest("F/G = G9sus4",   {"G2", "F3", "A3", "C4"}, "G9sus4"),
+        // Major / minor colors
+        makeTest("Cmaj9#11",       {"C3", "E3", "G3", "B3", "D4", "F#4"}, "Cmaj9♯11"),
+        makeTest("Cmaj9#11 no5",   {"C3", "E3", "B3", "D4", "F#4"}, "Cmaj9♯11"),
+        makeTest("Cmaj13",         {"C3", "E3", "G3", "B3", "D4", "A4"}, "Cmaj13"),
+        makeTest("Cmaj7#5",        {"C3", "E3", "G#3", "B3"}, "Cmaj7♯5"),
+        makeTest("Cm11",           {"C3", "Eb3", "G3", "Bb3", "D4", "F4"}, "Cm11"),
+        makeTest("Cm11 no5 no9",   {"C3", "Eb3", "Bb3", "F4"}, "Cm11"),
+        makeTest("Cm13",           {"C3", "Eb3", "G3", "Bb3", "D4", "A4"}, "Cm13"),
+        makeTest("Cm9b5",          {"C3", "Eb3", "Gb3", "Bb3", "D4"}, "Cm9♭5"),
+        makeTest("Cm(maj9)",       {"C3", "Eb3", "G3", "B3", "D4"}, "Cm(maj9)"),
+        makeTest("Cm6",            {"C3", "Eb3", "G3", "A3"}, "Cm6"),
+        makeTest("C6/9",           {"C3", "E3", "G3", "A3", "D4"}, "C6/9"),
+        makeTest("Cm6/9",          {"C3", "Eb3", "G3", "A3", "D4"}, "Cm6/9"),
+        makeTest("Cadd#11",        {"C3", "E3", "G3", "F#4"}, "Cadd♯11"),
+        makeTest("Cm(add9)",       {"C3", "Eb3", "G3", "D4"}, "Cm(add9)"),
+        makeTest("So What (Em11)", {"E2", "A2", "D3", "G3", "B3"}, "Em11"),
+        // Inversions and slash chords
+        makeTest("C/E",            {"E3", "G3", "C4"}, "C/E"),
+        makeTest("C/G",            {"G3", "C4", "E4"}, "C/G"),
+        makeTest("Cm/G",           {"G3", "C4", "Eb4"}, "Cm/G"),
+        makeTest("C7/E",           {"E3", "G3", "Bb3", "C4"}, "C7/E"),
+        makeTest("C7/Bb",          {"Bb2", "C3", "E3", "G3"}, "C7/B♭"),
+        makeTest("Cmaj7/E",        {"E3", "G3", "B3", "C4"}, "Cmaj7/E"),
+        makeTest("Dm7/C",          {"C3", "D3", "F3", "A3"}, "Dm7/C"),
+        makeTest("D7/C",           {"C3", "D3", "F#3", "A3"}, "D7/C"),
+        makeTest("Cdim/Eb",        {"Eb3", "Gb3", "C4"}, "Cdim/E♭"),
+        makeTest("Am7 (A bass)",   {"A2", "C3", "E3", "G3"}, "Am7"),
+        makeTest("C6 (C bass)",    {"C3", "E3", "G3", "A3"}, "C6"),
+    };
+}
+
 // ============================================================================
 // Include JSON-Generated Tests (if available)
 // ============================================================================
@@ -389,7 +456,11 @@ int main(int argc, char* argv[])
     std::cout << std::endl << "--- Altered Chords ---" << std::endl;
     for (const auto& tc : getAlteredChordTests())
         runner.runTest(tc);
-    
+
+    std::cout << std::endl << "--- Color / Extended / Slash Chords ---" << std::endl;
+    for (const auto& tc : getColorChordTests())
+        runner.runTest(tc);
+
     // Run JSON-generated tests (if available)
 #ifdef USE_JSON_GENERATED_TESTS
     std::cout << std::endl;
