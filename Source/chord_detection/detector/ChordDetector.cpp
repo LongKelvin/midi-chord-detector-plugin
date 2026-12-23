@@ -94,7 +94,7 @@ struct Reading
     bool rootless = false;
 };
 
-constexpr float  kAlternativeCostRange    = 2.5f;
+constexpr float  kAlternativeCostRange    = 3.0f;
 constexpr float  kMaxAlternativeSpelling  = 1.5f;
 constexpr size_t kMaxInvertedAlternatives = 2;
 constexpr float  kMaxRootlessCost         = 1.9f;
@@ -266,8 +266,8 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
             r.foreignBass = true;
             r.spelling = ChordSpeller::spell (ChordSpeller::relativeMask (upperMask, root));
             const bool sharpNineInBass = (bassToRoot == 3 || bassToRoot == 4) && r.spelling.seventh == ChordSpeller::Seventh::Minor;
-            const bool rootlessThirteenth = bassToRoot == 6 && r.spelling.seventh == ChordSpeller::Seventh::Major && r.spelling.fifth == ChordSpeller::Fifth::None;
-            const bool plain = (r.spelling.cost <= kMaxUpperChordCost && ! rootlessThirteenth) || r.spelling.symbol == "dim7";
+            const bool alteredFifthInBass = (bassToRoot == 6 || bassToRoot == 8) && r.spelling.fifth == ChordSpeller::Fifth::None;
+            const bool plain = (r.spelling.cost <= kMaxUpperChordCost && ! alteredFifthInBass && r.spelling.degree[2].empty()) || r.spelling.symbol == "dim7";
             if (! plain || sharpNineInBass)
                 continue;
             r.cost = r.spelling.cost + kForeignBassCost - (root == upperRoot ? kUpperRootBonus : 0.0f);

@@ -28,6 +28,7 @@ namespace Cost {
     constexpr float susFlatFifth     = 4.0f;   // ♭5 under a sus 2/4: almost never the right reading
     constexpr float augmentedFifth   = 0.8f;   // ♯5 under a major 3rd
     constexpr float susSharpFifth    = 3.5f;
+    constexpr float augmentedMajor7  = 0.3f;
     constexpr float minorSharpFifth  = 3.5f;   // m♯5 is almost always a major-triad inversion
     constexpr float noThirdSharp5    = 2.5f;
     constexpr float susMajor7        = 2.0f;
@@ -47,12 +48,13 @@ namespace Cost {
     constexpr float sharp9  = 0.9f;
     constexpr float eleven  = 0.4f;
     constexpr float elevenOverMajorThird = 1.2f;   // avoid note
-    constexpr float elevenOverMajor7or6  = 2.7f;   // G6(add11) → Cmaj9/G
+    constexpr float elevenOverMajor7or6  = 3.25f;   // G6(add11) → Cmaj9/G
     constexpr float sharp11 = 0.8f;
     constexpr float flat13  = 0.9f;
     constexpr float thirteen = 0.4f;
-    constexpr float thirteenOverHalfDim = 2.0f; // Dm13♭5/C → Bdim7/C
+    constexpr float thirteenOverHalfDim = 3.7f; // Dm13♭5/C → Bdim7/C
     constexpr float thirteenOverMinor7  = 1.2f; // Am13/C → C6♯11
+    constexpr float thirteenOverMinorMajor7 = 2.6f; // Gm(maj13) → C9♯11/G
     constexpr float thirteenOverSharpFifth = 3.0f; // Cmaj13♯5 → Am(maj9)/C
 
     constexpr float onSixthChord     = 1.2f;   // multiplier for tensions on 6 chords
@@ -222,9 +224,11 @@ Spelling spell (IntervalMask mask)
     addTension (6, std::string (kSharp) + "11", "#11", false, Cost::sharp11);
     addTension (8, std::string (kFlat) + "13", "b13", false, Cost::flat13);
     const bool halfDiminished = s.third == Third::Minor && s.fifth == Fifth::Flat && s.seventh == Seventh::Minor;
+    const bool lydianDominantOverFifth = s.third == Third::Minor && s.seventh == Seventh::Major && (s.fifth == Fifth::None || has (mask, 5));
     addTension (9, "13", "13", true,
                 halfDiminished                                                          ? Cost::thirteenOverHalfDim
                 : s.third == Third::Minor && s.seventh == Seventh::Minor                ? Cost::thirteenOverMinor7
+                : lydianDominantOverFifth                                               ? Cost::thirteenOverMinorMajor7
                 : s.fifth == Fifth::Sharp && s.seventh == Seventh::Major                ? Cost::thirteenOverSharpFifth
                                                                                         : Cost::thirteen);
 
@@ -262,6 +266,7 @@ Spelling spell (IntervalMask mask)
         case Seventh::Major:
             if (s.third == Third::Minor) cost += s.fifth == Fifth::Flat ? Cost::diminishedMajor7 : Cost::minorMajor7;
             if (s.third == Third::Sus4) cost += Cost::susMajor7;
+            if (s.third == Third::Major && s.fifth == Fifth::Sharp) cost += Cost::augmentedMajor7;
             break;
         case Seventh::Diminished: cost += Cost::diminished7; break;
         case Seventh::Sixth:
@@ -282,9 +287,11 @@ Spelling spell (IntervalMask mask)
     const bool dominant = s.seventh == Seventh::Minor && s.third != Third::Minor;
     const bool lydian = s.third == Third::Major && s.seventh != Seventh::Minor
                      && (s.seventh != Seventh::Sixth || s.fifth == Fifth::Perfect);
+    const bool plainMajorSeventh = s.third == Third::Major && s.fifth == Fifth::Perfect && s.seventh == Seventh::Major;
     for (const auto& t : tensions)
     {
-        const bool idiomatic = t.natural || dominant || (lydian && t.interval == 6);
+        const bool idiomatic = t.natural || dominant || (lydian && t.interval == 6)
+                            || (plainMajorSeventh && t.interval == 3);
         if (! idiomatic)
             cost += t.cost * Cost::alteredNonDominant;
         else if (hasSeventh)
