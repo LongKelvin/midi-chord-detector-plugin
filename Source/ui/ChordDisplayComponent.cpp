@@ -60,6 +60,7 @@ void ChordDisplayComponent::setDebugMode (bool show)
 
 void ChordDisplayComponent::updateDisplayStrings()
 {
+    alternativesString_ = {};
     confidenceString_ = {};
     if (currentChord_ == nullptr)
     {
@@ -88,6 +89,12 @@ void ChordDisplayComponent::updateDisplayStrings()
     descriptionString_ = symbol.root + symbol.accidental + " " + Theme::describeType (c.chordType);
     if (symbol.bass.isNotEmpty())
         descriptionString_ << juce::String::fromUTF8 ("  \xc2\xb7  ") << symbol.bass << " in the bass";
+
+    juce::StringArray alternatives;
+    for (const auto& name : c.alternatives)
+        alternatives.add (juce::String::fromUTF8 (name.c_str()));
+    if (! alternatives.isEmpty())
+        alternativesString_ = "or " + alternatives.joinIntoString (juce::String::fromUTF8 ("  \xc2\xb7  "));
 
     confidenceString_ = "score " + juce::String (c.score, 1) + "  |  confidence "
                         + juce::String (juce::roundToInt (c.confidence * 100.0f)) + "%  |  "
@@ -121,6 +128,13 @@ void ChordDisplayComponent::paint (juce::Graphics& g)
         g.setColour (Theme::faint);
         g.setFont (Theme::sans (11.0f));
         g.drawText (confidenceString_, inner.removeFromBottom (16.0f), juce::Justification::centred);
+    }
+
+    if (alternativesString_.isNotEmpty())
+    {
+        g.setColour (Theme::faint);
+        g.setFont (Theme::sans (13.0f));
+        g.drawText (alternativesString_, inner.removeFromBottom (20.0f), juce::Justification::centred, true);
     }
 
     // Description line

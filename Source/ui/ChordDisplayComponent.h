@@ -40,6 +40,7 @@ private:
     std::vector<int> notes_;
     juce::String chordNameString_;
     juce::String descriptionString_;
+    juce::String alternativesString_;
     juce::String confidenceString_;
     bool midiActivity_ = false;
     int activityHold_ = 0;

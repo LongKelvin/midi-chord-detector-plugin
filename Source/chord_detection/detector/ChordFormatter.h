@@ -6,7 +6,7 @@
 #pragma once
 
 #include "ChordCandidate.h"
-#include "ChordPattern.h"
+#include <type_traits>
 #include <string>
 #include <memory>
 #include <map>
@@ -24,12 +24,10 @@ namespace ChordFormatter {
  * - Intervals and degrees
  * 
  * @param result Detection result to format
- * @param patterns Pattern database (for quality lookup)
  * @return Formatted string
  */
 [[nodiscard]] std::string formatDetailed(
-    const std::shared_ptr<ChordCandidate>& result,
-    const std::map<std::string, ChordPattern>& patterns);
+    const std::shared_ptr<ChordCandidate>& result);
 
 /**
  * Format chord name only (single line).

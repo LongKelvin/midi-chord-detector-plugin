@@ -83,41 +83,25 @@ inline juce::Colour colourOf (Fn f)
     }
 }
 
-/** Interval label ("R", "3", "♭7", "9" ...) for a semitone distance from the root, given the chord type. */
-inline juce::String intervalLabel (int semis, const std::string& type)
+/** Degree label ("R", "♭3", "♭7", "♯11" ...) of a semitone distance from the root, as spelled by the detector. */
+inline juce::String intervalLabel (int semis, const ChordDetection::ChordCandidate& chord)
 {
-    const bool dim     = type.find ("dim") != std::string::npos || type.find ("b5") != std::string::npos;
-    const bool aug     = type.find ("aug") != std::string::npos || type.find ("#5") != std::string::npos;
-    const bool dim7    = type == "diminished7";
-    const bool sixth   = type.find ('6') != std::string::npos && type.find ("13") == std::string::npos;
-    switch (semis)
-    {
-        case 0:  return "R";
-        case 1:  return juce::String::fromUTF8 ("\xe2\x99\xad" "9");
-        case 2:  return type.find ("sus2") != std::string::npos ? "2" : "9";
-        case 3:  return (type.find ("#9") != std::string::npos && type.find ("minor") == std::string::npos)
-                            ? juce::String::fromUTF8 ("\xe2\x99\xaf" "9") : juce::String::fromUTF8 ("\xe2\x99\xad" "3");
-        case 4:  return "3";
-        case 5:  return type.find ("sus4") != std::string::npos ? "4" : "11";
-        case 6:  return dim ? juce::String::fromUTF8 ("\xe2\x99\xad" "5") : juce::String::fromUTF8 ("\xe2\x99\xaf" "11");
-        case 7:  return "5";
-        case 8:  return aug ? juce::String::fromUTF8 ("\xe2\x99\xaf" "5") : juce::String::fromUTF8 ("\xe2\x99\xad" "13");
-        case 9:  return dim7 ? juce::String::fromUTF8 ("\xf0\x9d\x84\xab" "7") : (sixth ? "6" : "13");
-        case 10: return juce::String::fromUTF8 ("\xe2\x99\xad" "7");
-        case 11: return "7";
-        default: return {};
-    }
+    for (size_t i = 0; i < chord.intervals.size() && i < chord.degrees.size(); ++i)
+        if (chord.intervals[i] == semis)
+            return juce::String::fromUTF8 (chord.degrees[i].c_str());
+    return {};
 }
 
-/** Function of a semitone distance from the root, given the chord type. */
-inline Fn functionOf (int semis, const std::string& type)
+/** Function of a degree label: "♭3" → Third, "♯5" → Fifth, "6"/"𝄫7" → Seventh, "♭13" → Extension. */
+inline Fn functionOf (const juce::String& label)
 {
-    const juce::String label = intervalLabel (semis, type);
-    if (label == "R") return Fn::Root;
-    if (label.endsWith ("3")) return Fn::Third;
-    if (label.endsWith ("5")) return Fn::Fifth;
-    if (label.endsWith ("7") || label == "6") return Fn::Seventh;
-    return label.isEmpty() ? Fn::None : Fn::Extension;
+    if (label.isEmpty()) return Fn::None;
+    if (label == "R")    return Fn::Root;
+    const auto degree = label.retainCharacters ("0123456789");
+    if (degree == "3") return Fn::Third;
+    if (degree == "5") return Fn::Fifth;
+    if (degree == "7" || degree == "6") return Fn::Seventh;
+    return Fn::Extension;   // 9, 11, 13 and sus tones (2, 4)
 }
 
 /** Per-note function for the notes currently sounding. */
@@ -140,8 +124,8 @@ inline std::vector<NoteRole> rolesFor (const std::vector<int>& notes,
         if (chord != nullptr)
         {
             const int semis = ((n - chord->root) % 12 + 12) % 12;
-            r.interval = intervalLabel (semis, chord->chordType);
-            r.fn = functionOf (semis, chord->chordType);
+            r.interval = intervalLabel (semis, *chord);
+            r.fn = functionOf (r.interval);
         }
         out.push_back (r);
     }
@@ -167,7 +151,7 @@ inline juce::String noteName (int midiNote, bool flats, bool withOctave = true)
     return withOctave ? name + juce::String (midiNote / 12 - 1) : name;
 }
 
-/** "dominant7b9" → "dominant 7 ♭9", "half-diminished7" → "half diminished 7". */
+/** Chord description for display: "dominant 13 #11" → "dominant 13 ♯11", "half-diminished 9" → "half diminished 9". */
 inline juce::String describeType (const std::string& type)
 {
     juce::String s = juce::String (type).replace ("-", " ");
@@ -187,7 +171,7 @@ inline juce::String describeType (const std::string& type)
             out << ' ';
         out << juce::String::charToString (c);
     }
-    return out.replace ("add ", "add").trim();
+    return out.replace ("add ", "add").replace ("sus ", "sus").trim();
 }
 
 // ---------------------------------------------------------------- look and feel

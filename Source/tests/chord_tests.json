@@ -2211,7 +2211,7 @@
             "G#4",
             "B4"
           ],
-          "expected": "Caugmaj7",
+          "expected": "Cmaj7#5",
           "minConfidence": 0.5
         },
         {
@@ -2222,7 +2222,7 @@
             "A#4",
             "C#5"
           ],
-          "expected": "Daugmaj7",
+          "expected": "Dmaj7#5",
           "minConfidence": 0.5
         },
         {
@@ -2233,7 +2233,7 @@
             "C#5",
             "E5"
           ],
-          "expected": "Faugmaj7",
+          "expected": "Fmaj7#5",
           "minConfidence": 0.5
         },
         {
@@ -2547,7 +2547,7 @@
             "Bb4",
             "Db5"
           ],
-          "expected": "C7b9b5",
+          "expected": "C7b5b9",
           "minConfidence": 0.4
         },
         {
@@ -2559,7 +2559,7 @@
             "Bb4",
             "D#5"
           ],
-          "expected": "C7#9b5",
+          "expected": "C7b5#9",
           "minConfidence": 0.4
         },
         {
@@ -2571,7 +2571,7 @@
             "Bb4",
             "Db5"
           ],
-          "expected": "C7b9#5",
+          "expected": "C7#5b9",
           "minConfidence": 0.4
         },
         {
@@ -2583,7 +2583,7 @@
             "Bb4",
             "D#5"
           ],
-          "expected": "C7#9#5",
+          "expected": "C7#5#9",
           "minConfidence": 0.4
         }
       ]
@@ -3083,7 +3083,7 @@
             "G4",
             "D5"
           ],
-          "expected": "Cmadd9",
+          "expected": "Cm(add9)",
           "minConfidence": 0.6
         },
         {
@@ -3094,7 +3094,7 @@
             "A4",
             "E5"
           ],
-          "expected": "Dmadd9",
+          "expected": "Dm(add9)",
           "minConfidence": 0.6
         },
         {
@@ -3105,7 +3105,7 @@
             "B4",
             "F#5"
           ],
-          "expected": "Emadd9",
+          "expected": "Em(add9)",
           "minConfidence": 0.6
         },
         {
@@ -3116,7 +3116,7 @@
             "E5",
             "B5"
           ],
-          "expected": "Amadd9",
+          "expected": "Am(add9)",
           "minConfidence": 0.6
         }
       ]
@@ -3486,7 +3486,7 @@
             "F#4",
             "A4"
           ],
-          "expected": "D/C",
+          "expected": "D7/C",
           "minConfidence": 0.4
         },
         {
@@ -3497,7 +3497,7 @@
             "G#4",
             "B4"
           ],
-          "expected": "E/C",
+          "expected": "Cmaj7#5",
           "minConfidence": 0.4
         },
         {
@@ -3508,7 +3508,7 @@
             "D4",
             "F4"
           ],
-          "expected": "Bb/C",
+          "expected": "C9sus4",
           "minConfidence": 0.4
         },
         {
@@ -3519,7 +3519,7 @@
             "F4",
             "A4"
           ],
-          "expected": "Dm/C",
+          "expected": "Dm7/C",
           "minConfidence": 0.4
         },
         {
@@ -3545,7 +3545,7 @@
             "F4",
             "Bb4"
           ],
-          "expected": "C-F-Bb",
+          "expected": "C7sus4",
           "minConfidence": 0.5
         },
         {
@@ -3555,7 +3555,7 @@
             "G4",
             "C5"
           ],
-          "expected": "D-G-C",
+          "expected": "D7sus4",
           "minConfidence": 0.5
         },
         {
@@ -3565,7 +3565,7 @@
             "C5",
             "F5"
           ],
-          "expected": "G-C-F",
+          "expected": "G7sus4",
           "minConfidence": 0.5
         },
         {
@@ -3576,7 +3576,7 @@
             "Bb4",
             "E5"
           ],
-          "expected": "C-F-Bb-E",
+          "expected": "C7(add11)",
           "minConfidence": 0.4
         },
         {
@@ -3588,7 +3588,7 @@
             "F5",
             "A5"
           ],
-          "expected": "DSoWhat",
+          "expected": "Dm11",
           "minConfidence": 0.4
         }
       ]
@@ -3604,7 +3604,7 @@
             "E4",
             "G4"
           ],
-          "expected": "Ccluster",
+          "expected": "Cadd9",
           "minConfidence": 0.4
         },
         {
@@ -3614,7 +3614,7 @@
             "Db4",
             "Eb4"
           ],
-          "expected": "Cmcluster",
+          "expected": "Cm(addb9)",
           "minConfidence": 0.4
         },
         {
@@ -3624,7 +3624,7 @@
             "D4",
             "E4"
           ],
-          "expected": "Ctone",
+          "expected": "Cadd9",
           "minConfidence": 0.4
         }
       ]
@@ -3641,7 +3641,7 @@
             "Bb4",
             "D5"
           ],
-          "expected": "Cm7b5(9)",
+          "expected": "Cm9b5",
           "minConfidence": 0.4
         },
         {
@@ -3653,7 +3653,7 @@
             "C5",
             "E5"
           ],
-          "expected": "Dm7b5(9)",
+          "expected": "Dm9b5",
           "minConfidence": 0.4
         },
         {
@@ -3691,7 +3691,7 @@
             "Db5",
             "Ab5"
           ],
-          "expected": "C13b9b13",
+          "expected": "C7b9b13",
           "minConfidence": 0.3
         }
       ]

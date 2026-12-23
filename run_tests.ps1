@@ -279,6 +279,17 @@ try {
         $exitCode = 1
     }
 
+    Write-Host ""
+    Write-Step "Running voicing benchmark..."
+    $benchmarkExe = @(".\Release\VoicingBenchmark.exe", ".\VoicingBenchmark.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($benchmarkExe) {
+        & $benchmarkExe
+        if ($LASTEXITCODE -ne 0) { $exitCode = 1 }
+    } else {
+        Write-Error-Custom "VoicingBenchmark executable not found!"
+        $exitCode = 1
+    }
+
     # Engine tests (MIDI pipeline, MIDI file player, chord analyzer, sound engine)
     Write-Host ""
     Write-Step "Running engine tests..."

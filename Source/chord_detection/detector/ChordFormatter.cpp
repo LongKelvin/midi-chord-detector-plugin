@@ -10,8 +10,7 @@ namespace ChordDetection {
 namespace ChordFormatter {
 
 std::string formatDetailed(
-    const std::shared_ptr<ChordCandidate>& result,
-    const std::map<std::string, ChordPattern>& patterns)
+    const std::shared_ptr<ChordCandidate>& result)
 {
     if (!result) {
         return "No chord detected";
@@ -36,10 +35,8 @@ std::string formatDetailed(
     ss << "Position: " << result->position << "\n";
     ss << "Root: " << result->rootName << "\n";
     
-    // Quality (from pattern database)
-    auto patternIt = patterns.find(result->chordType);
-    if (patternIt != patterns.end()) {
-        ss << "Quality: " << patternIt->second.quality << "\n";
+    if (!result->quality.empty()) {
+        ss << "Quality: " << result->quality << " (" << result->chordType << ")\n";
     }
     
     // Voicing type
