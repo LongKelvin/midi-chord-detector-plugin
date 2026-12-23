@@ -428,6 +428,14 @@ std::vector<TestCase> getColorChordTests()
         makeTest("F#m7b5/C",       {"C3", "E3", "F#3", "A3"}, "F♯m7♭5/C"),
         makeTest("Cm7b5",          {"C4", "Eb4", "Gb4", "Bb4"}, "Cm7♭5"),
         makeTest("F#/C",           {"C3", "F#3", "A#3", "C#4"}, "F♯/C"),
+        makeTest("Rootless D7#9",  {"C3", "F3", "F#3", "A3"}, "D7♯9 (rootless)"),
+        // Available tensions and avoid notes
+        makeTest("C6#11",          {"C3", "E3", "G3", "A3", "F#4"}, "C6♯11"),
+        makeTest("C6/9#11",        {"C3", "E3", "G3", "A3", "D4", "F#4"}, "C6/9♯11"),
+        makeTest("Am(maj9)/C",     {"C3", "E3", "G#3", "A3", "B3"}, "Am(maj9)/C"),
+        makeTest("A7#9/C",         {"C3", "C#3", "E3", "G3", "A3"}, "A7♯9/C"),
+        makeTest("Bbmaj7/C no5",   {"C3", "Bb3", "D4", "A4"}, "B♭maj7/C"),
+        makeTest("G7/C",           {"C3", "G3", "B3", "D4", "F4"}, "G7/C"),
     };
 }
 

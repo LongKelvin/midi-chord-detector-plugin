@@ -148,13 +148,15 @@ std::vector<Reading> rootlessReadings (ChordSpeller::IntervalMask pcMask, int ba
         const auto& sp = r.spelling;
         const bool hasThird = sp.third == ChordSpeller::Third::Major || sp.third == ChordSpeller::Third::Minor;
         const bool dominant = sp.third == ChordSpeller::Third::Major && sp.seventh == ChordSpeller::Seventh::Minor;
+        const auto sounds = [&sp] (size_t interval) { return ! sp.degree[interval].empty(); };
+        const bool clashes = dominant && (bassInterval == 3 || sounds (5) || (sounds (2) && (sounds (1) || sounds (3))) || (sounds (8) && sounds (9)));
         const bool plainFifth = sp.fifth == ChordSpeller::Fifth::Perfect || sp.fifth == ChordSpeller::Fifth::None;
         const bool sixNine = sp.seventh == ChordSpeller::Seventh::Sixth && ! sp.degree[2].empty();
         const bool seventh = (sp.seventh == ChordSpeller::Seventh::Major || sp.seventh == ChordSpeller::Seventh::Minor)
                           && bassInterval != 9;
         const bool enoughNotes = dominant || std::bitset<12> (pcMask).count() >= 4;
         r.cost = sp.cost + kRootlessCost;
-        if (enoughNotes && hasThird && (sixNine || seventh) && (dominant || plainFifth) && sp.cost < kMaxRootlessCost)
+        if (enoughNotes && ! clashes && hasThird && (sixNine || seventh) && (dominant || plainFifth) && sp.cost < kMaxRootlessCost)
             found.push_back (std::move (r));
     }
     std::stable_sort (found.begin(), found.end(), [] (const Reading& a, const Reading& b) {
@@ -264,8 +266,8 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
             r.foreignBass = true;
             r.spelling = ChordSpeller::spell (ChordSpeller::relativeMask (upperMask, root));
             const bool sharpNineInBass = (bassToRoot == 3 || bassToRoot == 4) && r.spelling.seventh == ChordSpeller::Seventh::Minor;
-            const bool majorSeventhShell = r.spelling.seventh == ChordSpeller::Seventh::Major && r.spelling.fifth == ChordSpeller::Fifth::None;
-            const bool plain = (r.spelling.cost <= kMaxUpperChordCost && ! majorSeventhShell) || r.spelling.symbol == "dim7";
+            const bool rootlessThirteenth = bassToRoot == 6 && r.spelling.seventh == ChordSpeller::Seventh::Major && r.spelling.fifth == ChordSpeller::Fifth::None;
+            const bool plain = (r.spelling.cost <= kMaxUpperChordCost && ! rootlessThirteenth) || r.spelling.symbol == "dim7";
             if (! plain || sharpNineInBass)
                 continue;
             r.cost = r.spelling.cost + kForeignBassCost - (root == upperRoot ? kUpperRootBonus : 0.0f);
