@@ -15,6 +15,8 @@ namespace {
 // Inversion cost model (added on top of ChordSpeller's cost).
 constexpr float kInversionCost        = 2.5f;  // root not in the bass
 constexpr float kTensionInBassCost    = 1.0f;  // bass is a tension (Cmaj9/D) rather than 3rd/5th/7th
+constexpr float kUpperRootBonus       = 0.4f;  // the root is the lowest note above a separate bass (B♭2 | C4 F4 G4)
+constexpr int   kSeparateBassGap      = 9;     // semitones
 constexpr float kInvertedSixthCost    = 0.8f;  // an inverted 6 chord reads as a m7 (C-E-G-A over E = Am7/E, not C6/E)
 
 /** Chord-root spellings: the common lead-sheet choice for each pitch class. */
@@ -75,8 +77,8 @@ std::string inversionName (const std::string& bassDegree)
 
 // Upper-structure slash chords (F♯/C, E♭/E): a simple chord over a bass note
 // that does not belong to it.
-constexpr float kForeignBassCost      = 3.5f;
-constexpr float kMaxUpperChordCost    = 1.0f;  // only plain triads/7ths qualify as the upper chord
+constexpr float kForeignBassCost      = 3.2f;
+constexpr float kMaxUpperChordCost    = 0.35f; // only major/minor triads, plain 7ths and dim7 qualify as the upper chord
 
 /** Neutral interval names, used for a foreign bass note under an upper chord. */
 const char* const kIntervalLabel[12] = { "R", "\xE2\x99\xAD" "9", "9", "\xE2\x99\xAD" "3", "3", "11",
@@ -93,7 +95,8 @@ struct Reading
 constexpr float  kAlternativeCostRange    = 2.5f;
 constexpr float  kMaxAlternativeSpelling  = 1.5f;
 constexpr size_t kMaxInvertedAlternatives = 2;
-constexpr float  kMaxRootlessCost         = 1.05f;
+constexpr float  kMaxRootlessCost         = 1.9f;
+constexpr size_t kMaxRootlessAlternatives = 3;
 constexpr size_t kMinRootlessNotes        = 4;
 
 std::string rootNameOf (const Reading& r)
@@ -125,31 +128,39 @@ std::string slashBassName (const Reading& r, int bassPc)
 }
 
 /**
- * The common rootless voicing: a 7th chord with a tension, its 3rd or 7th in
- * the bass (F-A-C-E = Dm9, B-E-F-A = G13).
+ * Rootless jazz voicings: a 7th or 6/9 chord with a tension and its 3rd, 6th or
+ * 7th in the bass (F-A-C-E = Dm9, B-E-F-A = G13). Tritone substitutes share
+ * their guide tones, so more than one name can fit.
  */
-std::string rootlessName (ChordSpeller::IntervalMask pcMask, int bassPc)
+std::vector<std::string> rootlessNames (ChordSpeller::IntervalMask pcMask, int bassPc)
 {
-    std::string name;
-    float bestCost = kMaxRootlessCost;
-    for (int bassInterval : { 4, 3, 10, 11 })
+    std::vector<Reading> found;
+    for (int bassInterval : { 4, 3, 10, 11, 9 })
     {
-        const int root = NoteUtils::intervalBetween (bassInterval, bassPc);
-        if ((pcMask >> root) & 1u)
-            continue;
         Reading r;
-        r.root = root;
-        r.spelling = ChordSpeller::spell (ChordSpeller::relativeMask (pcMask, root));
+        r.root = NoteUtils::intervalBetween (bassInterval, bassPc);
+        if ((pcMask >> r.root) & 1u)
+            continue;
+        r.spelling = ChordSpeller::spell (ChordSpeller::relativeMask (pcMask, r.root));
         const auto& sp = r.spelling;
         const bool hasThird = sp.third == ChordSpeller::Third::Major || sp.third == ChordSpeller::Third::Minor;
-        const bool hasSeventh = sp.seventh == ChordSpeller::Seventh::Major || sp.seventh == ChordSpeller::Seventh::Minor;
-        if (hasThird && hasSeventh && sp.cost < bestCost)
-        {
-            bestCost = sp.cost;
-            name = rootNameOf (r) + sp.symbol + " (rootless)";
-        }
+        const bool dominant = sp.third == ChordSpeller::Third::Major && sp.seventh == ChordSpeller::Seventh::Minor;
+        const bool plainFifth = sp.fifth == ChordSpeller::Fifth::Perfect || sp.fifth == ChordSpeller::Fifth::None;
+        const bool sixNine = sp.seventh == ChordSpeller::Seventh::Sixth && ! sp.degree[2].empty();
+        const bool seventh = (sp.seventh == ChordSpeller::Seventh::Major || sp.seventh == ChordSpeller::Seventh::Minor)
+                          && bassInterval != 9;
+        if (hasThird && (sixNine || seventh) && (dominant || plainFifth) && sp.cost < kMaxRootlessCost)
+            found.push_back (std::move (r));
     }
-    return name;
+    std::stable_sort (found.begin(), found.end(), [] (const Reading& a, const Reading& b) {
+        return a.spelling.cost < b.spelling.cost - 1.0e-4f;
+    });
+
+    std::vector<std::string> names;
+    for (const Reading& r : found)
+        if (names.size() < kMaxRootlessAlternatives)
+            names.push_back (rootNameOf (r) + r.spelling.symbol + " (rootless)");
+    return names;
 }
 
 } // namespace
@@ -201,6 +212,8 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
     }
 
     const int bassPc = NoteUtils::midiToPitchClass (sortedNotes.front());
+    const bool separateBass = sortedNotes[1] - sortedNotes[0] >= kSeparateBassGap;
+    const int upperRoot = separateBass ? NoteUtils::midiToPitchClass (sortedNotes[1]) : -1;
 
     // ---- spell the chord from every sounding pitch class -------------------
     std::vector<Reading> readings;
@@ -217,7 +230,9 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
             r.cost += kInversionCost;
             if (! r.spelling.chordTone[bassInterval])
                 r.cost += kTensionInBassCost;
-            if (r.spelling.seventh == ChordSpeller::Seventh::Sixth)
+            if (root == upperRoot)
+                r.cost -= kUpperRootBonus;
+            else if (r.spelling.seventh == ChordSpeller::Seventh::Sixth)
                 r.cost += kInvertedSixthCost;
         }
         readings.push_back (std::move (r));
@@ -233,17 +248,19 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
     {
         for (int root : uniquePitchClasses)
         {
-            // A bass that is the upper chord's own 3rd or 5th is an inversion, not a foreign bass.
+            // A bass that is the upper chord's own 5th or 7th is an inversion, not a foreign bass.
             const int bassToRoot = NoteUtils::intervalBetween (root, bassPc);
-            if (root == bassPc || bassToRoot == 3 || bassToRoot == 4 || bassToRoot == 7)
+            if (root == bassPc || bassToRoot == 7 || bassToRoot == 10 || bassToRoot == 11)
                 continue;
             Reading r;
             r.root = root;
             r.foreignBass = true;
             r.spelling = ChordSpeller::spell (ChordSpeller::relativeMask (upperMask, root));
-            if (r.spelling.cost > kMaxUpperChordCost)
+            const bool sharpNineInBass = (bassToRoot == 3 || bassToRoot == 4) && r.spelling.seventh == ChordSpeller::Seventh::Minor;
+            const bool plain = r.spelling.cost <= kMaxUpperChordCost || r.spelling.symbol == "dim7";
+            if (! plain || sharpNineInBass)
                 continue;
-            r.cost = r.spelling.cost + kForeignBassCost;
+            r.cost = r.spelling.cost + kForeignBassCost - (root == upperRoot ? kUpperRootBonus : 0.0f);
             const auto bassInterval = static_cast<size_t> (NoteUtils::intervalBetween (root, bassPc));
             r.spelling.degree[bassInterval] = kIntervalLabel[bassInterval];
             r.spelling.chordTone[bassInterval] = false;
@@ -334,11 +351,8 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
         candidate->alternatives.push_back (std::move (name));
     }
     if (uniquePitchClasses.size() >= kMinRootlessNotes)
-    {
-        std::string name = rootlessName (pcMask, bassPc);
-        if (! name.empty())
+        for (auto& name : rootlessNames (pcMask, bassPc))
             candidate->alternatives.push_back (std::move (name));
-    }
 
     // Confidence: how textbook the reading is, and how clearly it beats the
     // next-best root.
