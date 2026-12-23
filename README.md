@@ -2,7 +2,7 @@
 
 A real-time MIDI chord detection VST3 plugin with **pattern-based interval matching** for jazz, live performance, and composition.
 
-![Version](https://img.shields.io/badge/version-3.2.0-blue)
+![Version](https://img.shields.io/badge/version-3.2.1-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 ![VST3](https://img.shields.io/badge/VST3-Instrument-green)
 
@@ -174,4 +174,4 @@ Author: Long Kelvin - [GitHub](https://github.com/LongKelvin) - [K-Instruments](
 
 ---
 
-**Version:** 3.2.0 | **Platform:** Windows | macOS | **Last Updated:** November 2026
+**Version:** 3.2.1 | **Platform:** Windows | macOS | **Last Updated:** December 2026
