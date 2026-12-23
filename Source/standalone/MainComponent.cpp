@@ -23,7 +23,7 @@ MainComponent::MainComponent()
     
     //==========================================================================
     // Title section
-    titleLabel.setText ("MIDI Chord Detector", juce::dontSendNotification);
+    titleLabel.setText ("MIDI Chord Detector Debug Monitor", juce::dontSendNotification);
     titleLabel.setFont (juce::Font (28.0f, juce::Font::bold));
     titleLabel.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (titleLabel);

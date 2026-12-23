@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 # Project version - single source of truth for version numbers
-set(PROJECT_VERSION "3.2.0")
+set(PROJECT_VERSION "3.2.1")
 
 project(MidiChordDetector VERSION ${PROJECT_VERSION})
 
@@ -224,12 +224,12 @@ else()
 endif()
 
 #===============================================================================
-# Standalone Application Target (for testing/debugging)
+# Debug Monitor app (MIDI monitor for testing; the user-facing app is MidiChordDetector_Standalone)
 #===============================================================================
 juce_add_gui_app(MidiChordDetectorStandalone
     COMPANY_NAME "K-Instruments"
     COMPANY_WEBSITE "https://k-instruments.cloud/midi-chord-detector/"
-    PRODUCT_NAME "MIDI Chord Detector Standalone"
+    PRODUCT_NAME "MIDI Chord Detector Debug Monitor"
     VERSION "${PROJECT_VERSION}"
     # Light-tile variant of the app icon, so the MIDI-monitor app is distinguishable from the plugin's standalone
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/branding/icons/app-icon-light-1024.png"
@@ -285,6 +285,15 @@ target_include_directories(MidiChordDetectorStandalone
     PRIVATE
         Source
 )
+
+# JUCE regenerates the Windows version resource only when the icon changes; also do it when the version/name does
+if(WIN32)
+    foreach(_t MidiChordDetector MidiChordDetectorStandalone)
+        get_target_property(_info ${_t} JUCE_INFO_FILE)
+        get_target_property(_gen ${_t} JUCE_GENERATED_SOURCES_DIRECTORY)
+        add_custom_command(OUTPUT "${_gen}/${_t}_resources.rc" APPEND DEPENDS "${_info}")
+    endforeach()
+endif()
 
 #===============================================================================
 # Plugin integration tests (JUCE-based; processor end-to-end, MIDI file loader,

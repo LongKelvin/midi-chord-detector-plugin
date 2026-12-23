@@ -18,11 +18,11 @@ namespace MidiChordDetector
     namespace Version
     {
         // Version string without prefix (e.g., "3.0.0")
-        constexpr const char* VERSION_STRING = "3.2.0";
+        constexpr const char* VERSION_STRING = "3.2.1";
         
         // Version string with 'v' prefix (e.g., "v3.0.0")
         // Commonly used in UI displays and log messages
-        constexpr const char* VERSION_STRING_WITH_V = "v3.2.0";
+        constexpr const char* VERSION_STRING_WITH_V = "v3.2.1";
 
         // Author credentials
         constexpr const char* AUTHOR_NAME = "Long Kelvin";

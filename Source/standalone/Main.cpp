@@ -20,7 +20,7 @@ class MidiChordDetectorStandaloneApp : public juce::JUCEApplication
 public:
     MidiChordDetectorStandaloneApp() {}
 
-    const juce::String getApplicationName() override       { return "MIDI Chord Detector"; }
+    const juce::String getApplicationName() override       { return "MIDI Chord Detector Debug Monitor"; }
     const juce::String getApplicationVersion() override    { return MidiChordDetector::Version::VERSION_STRING; }
     bool moreThanOneInstanceAllowed() override             { return true; }
 

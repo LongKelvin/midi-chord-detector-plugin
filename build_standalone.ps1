@@ -206,7 +206,7 @@ try {
 Write-Step "Building Standalone App ($BuildConfig mode)..."
 Write-ColorOutput "This may take a few minutes..." "Gray"
 try {
-    & cmake --build . --config $BuildConfig --target MidiChordDetectorStandalone --parallel
+    & cmake --build . --config $BuildConfig --target MidiChordDetector_Standalone --parallel
     if ($LASTEXITCODE -ne 0) {
         throw "Build failed"
     }
@@ -219,7 +219,7 @@ try {
 Pop-Location
 
 Write-Step "Verifying build output..."
-$exeRelativePath = "MidiChordDetectorStandalone_artefacts\$BuildConfig\MIDI Chord Detector Standalone.exe"
+$exeRelativePath = "MidiChordDetector_artefacts\$BuildConfig\Standalone\MIDI Chord Detector.exe"
 $exePath = Join-Path $BUILD_DIR $exeRelativePath
 if (Test-Path $exePath) {
     Write-Success "Standalone app built successfully!"
