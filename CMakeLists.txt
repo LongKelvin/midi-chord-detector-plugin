@@ -286,6 +286,15 @@ target_include_directories(MidiChordDetectorStandalone
         Source
 )
 
+# JUCE regenerates the Windows version resource only when the icon changes; also do it when the version/name does
+if(WIN32)
+    foreach(_t MidiChordDetector MidiChordDetectorStandalone)
+        get_target_property(_info ${_t} JUCE_INFO_FILE)
+        get_target_property(_gen ${_t} JUCE_GENERATED_SOURCES_DIRECTORY)
+        add_custom_command(OUTPUT "${_gen}/${_t}_resources.rc" APPEND DEPENDS "${_info}")
+    endforeach()
+endif()
+
 #===============================================================================
 # Plugin integration tests (JUCE-based; processor end-to-end, MIDI file loader,
 # state save/restore, editor construction). Off by default to keep plugin
