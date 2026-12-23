@@ -92,6 +92,8 @@ add_executable(ChordDetectionTests
     ${CHORD_DETECTION_SOURCES}
 )
 
+add_executable(VoicingBenchmark VoicingBenchmark.cpp ${CHORD_DETECTION_SOURCES})
+
 # Link generated tests if available
 if(USE_GENERATED_TESTS)
     add_dependencies(ChordDetectionTests GenerateTests)
@@ -123,7 +125,7 @@ endif()
 # =============================================================================
 
 # Set output directory
-set_target_properties(ChordDetectionTests PROPERTIES
+set_target_properties(ChordDetectionTests VoicingBenchmark PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/Debug"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/Release"
