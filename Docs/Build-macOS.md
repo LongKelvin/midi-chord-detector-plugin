@@ -38,7 +38,8 @@ cmake --build build --config Release --parallel
 | Artifact | Path |
 |----------|------|
 | VST3 plugin | `build/MidiChordDetector_artefacts/Release/VST3/MIDI Chord Detector.vst3` |
-| Standalone app | `build/MidiChordDetectorStandalone_artefacts/Release/MIDI Chord Detector Standalone.app` |
+| Standalone app | `build/MidiChordDetector_artefacts/Release/Standalone/MIDI Chord Detector.app` |
+| Debug Monitor (testing) | `build/MidiChordDetectorStandalone_artefacts/Release/MIDI Chord Detector Debug Monitor.app` |
 
 Because `COPY_PLUGIN_AFTER_BUILD TRUE` is set, JUCE also installs the VST3 to
 `~/Library/Audio/Plug-Ins/VST3/` and ad-hoc code-signs it automatically. The

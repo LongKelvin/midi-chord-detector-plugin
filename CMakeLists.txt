@@ -224,12 +224,12 @@ else()
 endif()
 
 #===============================================================================
-# Standalone Application Target (for testing/debugging)
+# Debug Monitor app (MIDI monitor for testing; the user-facing app is MidiChordDetector_Standalone)
 #===============================================================================
 juce_add_gui_app(MidiChordDetectorStandalone
     COMPANY_NAME "K-Instruments"
     COMPANY_WEBSITE "https://k-instruments.cloud/midi-chord-detector/"
-    PRODUCT_NAME "MIDI Chord Detector Standalone"
+    PRODUCT_NAME "MIDI Chord Detector Debug Monitor"
     VERSION "${PROJECT_VERSION}"
     # Light-tile variant of the app icon, so the MIDI-monitor app is distinguishable from the plugin's standalone
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/branding/icons/app-icon-light-1024.png"
