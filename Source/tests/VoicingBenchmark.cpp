@@ -4,8 +4,10 @@
 
 #include "../chord_detection/detector/ChordDetector.h"
 
+#include <algorithm>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -14,9 +16,9 @@ namespace {
 
 struct Voicing
 {
-    const char* group;
-    const char* notes;
-    const char* expected;
+    std::string group;
+    std::string notes;
+    std::string expected;
 };
 
 const std::vector<Voicing> kVoicings = {
@@ -344,7 +346,7 @@ std::string canonical (const std::string& name, int key)
     return std::to_string (root) + ":" + symbol + bass;
 }
 
-std::vector<int> parseNotes (const char* text)
+std::vector<int> parseNotes (const std::string& text)
 {
     std::vector<int> notes;
     std::istringstream in (text);
@@ -355,6 +357,203 @@ std::vector<int> parseNotes (const char* text)
         notes.push_back (12 * (n[pos] - '0' + 1) + pc);
     }
     return notes;
+}
+
+struct Formula
+{
+    std::string symbol;
+    std::vector<int> intervals;
+};
+
+// Chord formulas: Wikipedia "List of chords" and "Chord notation" (CC BY-SA),
+// Hutchinson "Music Theory for the 21st-Century Classroom", ch. 31.
+const std::vector<Formula> kFormulas = {
+    { "", { 0, 4, 7 } },
+    { "m", { 0, 3, 7 } },
+    { "dim", { 0, 3, 6 } },
+    { "aug", { 0, 4, 8 } },
+    { "sus4", { 0, 5, 7 } },
+    { "sus2", { 0, 2, 7 } },
+    { "6", { 0, 4, 7, 9 } },
+    { "m6", { 0, 3, 7, 9 } },
+    { "6/9", { 0, 4, 7, 9, 2 } },
+    { "m6/9", { 0, 3, 7, 9, 2 } },
+    { "add9", { 0, 4, 7, 2 } },
+    { "m(add9)", { 0, 3, 7, 2 } },
+    { "7", { 0, 4, 7, 10 } },
+    { "maj7", { 0, 4, 7, 11 } },
+    { "m7", { 0, 3, 7, 10 } },
+    { "m(maj7)", { 0, 3, 7, 11 } },
+    { "m7b5", { 0, 3, 6, 10 } },
+    { "dim7", { 0, 3, 6, 9 } },
+    { "dim(maj7)", { 0, 3, 6, 11 } },
+    { "7#5", { 0, 4, 8, 10 } },
+    { "maj7#5", { 0, 4, 8, 11 } },
+    { "7b5", { 0, 4, 6, 10 } },
+    { "7sus4", { 0, 5, 7, 10 } },
+    { "9", { 0, 4, 7, 10, 2 } },
+    { "maj9", { 0, 4, 7, 11, 2 } },
+    { "m9", { 0, 3, 7, 10, 2 } },
+    { "m(maj9)", { 0, 3, 7, 11, 2 } },
+    { "m9b5", { 0, 3, 6, 10, 2 } },
+    { "7b9", { 0, 4, 7, 10, 1 } },
+    { "7#9", { 0, 4, 7, 10, 3 } },
+    { "9#5", { 0, 4, 8, 10, 2 } },
+    { "9b5", { 0, 4, 6, 10, 2 } },
+    { "maj9#5", { 0, 4, 8, 11, 2 } },
+    { "9sus4", { 0, 5, 7, 10, 2 } },
+    { "7sus4b9", { 0, 5, 7, 10, 1 } },
+    { "7b5b9", { 0, 4, 6, 10, 1 } },
+    { "7b5#9", { 0, 4, 6, 10, 3 } },
+    { "7#5b9", { 0, 4, 8, 10, 1 } },
+    { "7#5#9", { 0, 4, 8, 10, 3 } },
+    { "m11", { 0, 3, 7, 10, 2, 5 } },
+    { "m11b5", { 0, 3, 6, 10, 2, 5 } },
+    { "7#11", { 0, 4, 7, 10, 6 } },
+    { "9#11", { 0, 4, 7, 10, 2, 6 } },
+    { "maj7#11", { 0, 4, 7, 11, 6 } },
+    { "maj9#11", { 0, 4, 7, 11, 2, 6 } },
+    { "maj7#9", { 0, 4, 7, 11, 3 } },
+    { "13", { 0, 4, 7, 10, 2, 9 } },
+    { "maj13", { 0, 4, 7, 11, 2, 9 } },
+    { "maj13#11", { 0, 4, 7, 11, 2, 6, 9 } },
+    { "13#11", { 0, 4, 7, 10, 2, 6, 9 } },
+    { "13b9", { 0, 4, 7, 10, 1, 9 } },
+    { "13sus4", { 0, 5, 7, 10, 2, 9 } },
+    { "13b9#11", { 0, 4, 7, 10, 1, 6, 9 } },
+    { "7b9#11", { 0, 4, 7, 10, 1, 6 } },
+    { "7#9#11", { 0, 4, 7, 10, 3, 6 } },
+    { "7b9b13", { 0, 4, 7, 10, 1, 8 } },
+    { "7#9b13", { 0, 4, 7, 10, 3, 8 } },
+    { "m13", { 0, 3, 7, 10, 2, 5, 9 } },
+};
+
+// Common shorter or fuller spellings of the same symbols, accepted as names only.
+const std::vector<Formula> kOtherSpellings = {
+    { "m11", { 0, 3, 7, 10, 5 } },
+    { "m11", { 0, 3, 10, 5 } },
+    { "m11b5", { 0, 3, 6, 10, 5 } },
+    { "13", { 0, 4, 7, 10, 9 } },
+    { "13", { 0, 4, 7, 10, 2, 5, 9 } },
+    { "maj13", { 0, 4, 7, 11, 9 } },
+    { "maj13", { 0, 4, 7, 11, 2, 5, 9 } },
+    { "13sus4", { 0, 5, 7, 10, 9 } },
+    { "7b13", { 0, 4, 7, 10, 8 } },
+    { "13#11", { 0, 4, 10, 6, 9 } },
+    { "maj7#5#11", { 0, 4, 8, 11, 6 } },
+    { "m6", { 0, 3, 7, 9 } },
+    { "m13", { 0, 3, 7, 10, 9 } },
+};
+
+// Voicings printed note by note in thejazzpianosite.com (slash chords, sus,
+// quartal, So What, Barron, upper structures, four way close, open voicings).
+const std::vector<Voicing> kPublished = {
+    { "slash", "C3 F3 Ab3 Db4", "Dbmaj7/C|Db/C" },
+    { "slash", "C3 F#3 A3 D4", "D7/C|D/C" },
+    { "slash", "C3 Eb3 G3 Bb3", "Cm7" },
+    { "slash", "C3 E3 G#3 B3", "Cmaj7#5" },
+    { "slash", "C3 F3 A3 C4", "F/C" },
+    { "slash", "C3 Gb3 Bb3 Db4", "Gb/C|C7b5b9" },
+    { "slash", "C3 G3 B3 D4", "G/C|Cmaj9" },
+    { "slash", "C3 Ab3 C4 Eb4", "Ab/C" },
+    { "slash", "C3 A3 C#4 E4", "A/C|C13b9" },
+    { "slash", "C3 Bb3 D4 F4", "Bb/C|C9sus4" },
+    { "slash", "C3 B3 D#4 F#4", "B/C|Cdim(maj7)" },
+    { "slash", "G2 F3 A3 C4", "F/G|G9sus4" },
+    { "slash", "G2 D3 F3 A3 C4", "G9sus4|Dm7/G" },
+    { "sus", "C3 F3 G3 Bb3 Db4", "C7sus4b9" },
+    { "sus", "C3 D3 G3 Bb3", "C9(no3)|Gm/C" },
+    { "quartal", "E3 A3 D4 G4 C5", "C6/9/E|Am11/E" },
+    { "quartal", "C2 E3 A3 D4 G4 C5", "C6/9" },
+    { "quartal", "C2 B2 E3 A3 D4 G4", "Cmaj13" },
+    { "quartal", "D2 A2 D3 G3 C4 F4", "Dm11" },
+    { "quartal", "G2 B2 F3 A3 D4 G4", "G9" },
+    { "quartal", "G2 F3 B3 E4 A4 D5", "G13" },
+    { "so what", "D3 G3 C4 F4 A4", "Dm11" },
+    { "so what", "E3 A3 D4 G4 B4", "Em11" },
+    { "so what", "A2 D3 G3 C4 E4", "Am11" },
+    { "barron", "D2 A2 E3 F3 C4 G4", "Dm11" },
+    { "upper structures", "C2 E3 Bb3 D4 F#4 A4", "C13#11" },
+    { "upper structures", "C2 E3 Bb3 Eb4 G4 Bb4", "C7#9" },
+    { "upper structures", "C2 E3 Bb3 Db4 Gb4 Bb4", "C7b5b9|C7b9#11" },
+    { "upper structures", "C2 E3 Bb3 Eb4 Ab4 C5", "C7#9b13|C7#5#9" },
+    { "upper structures", "C2 E3 Bb3 C#4 E4 A4", "C13b9" },
+    { "upper structures", "C2 E3 Bb3 Eb4 G4 C5", "C7#9" },
+    { "upper structures", "C2 E3 Bb3 Eb4 Gb4 Bb4", "C7b5#9|C7#9#11" },
+    { "upper structures", "C2 E3 Bb3 C#4 F#4 A4", "C13b9#11" },
+    { "upper structures", "C2 G2 Bb3 D4 F4", "C9sus4" },
+    { "four way close / drop 2", "E3 G3 A3 C4", "Am7/E|C6/E" },
+    { "four way close / drop 2", "A2 E3 G3 C4", "Am7" },
+    { "four way close / drop 2", "G2 C3 E3 A3", "Am7/G|C6/G" },
+    { "four way close / drop 2", "D3 A3 C4 F4", "Dm7" },
+    { "four way close / drop 2", "F3 C4 D4 A4", "Dm7/F|F6" },
+    { "four way close / drop 2", "A2 D3 F3 C4", "Dm7/A|F6/A" },
+    { "four way close / drop 2", "G2 D3 F3 B3", "G7" },
+    { "four way close / drop 2", "F2 B2 D3 G3", "G7/F" },
+    { "four way close / drop 2", "C3 G3 A3 E4", "C6" },
+    { "four way close / drop 2", "G#2 D3 F3 B3", "G#dim7|Abdim7" },
+    { "spread", "D2 C3 F3 A3", "Dm7" },
+    { "spread", "G2 B3 F4 D5", "G7" },
+    { "spread", "C2 B2 E3 G3", "Cmaj7" },
+};
+
+std::string noteName (int note)
+{
+    static const char* const kNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    return kNames[note % 12];
+}
+
+/** Every formula name for the pitch classes of `chord`; a root in the bass must stay the root. */
+std::string namesFor (const Formula& chord, int bass)
+{
+    const std::set<int> wanted (chord.intervals.begin(), chord.intervals.end());
+    std::string names;
+    for (const auto* table : { &kFormulas, &kOtherSpellings })
+        for (const auto& f : *table)
+            for (int root = 0; root < 12; ++root)
+            {
+                std::set<int> pcs;
+                for (int i : f.intervals)
+                    pcs.insert ((root + i) % 12);
+                if (pcs == wanted && (bass != 0 || root == 0))
+                    names += (names.empty() ? "" : "|") + noteName (root) + f.symbol + (root == bass ? "" : "/" + noteName (bass));
+            }
+    return names;
+}
+
+bool isInversionBass (const Formula& chord, size_t index)
+{
+    const int bass = chord.intervals[index];
+    return index > 0 && index <= 3 && bass != 2;
+}
+
+std::vector<Voicing> textbookVoicings (bool inversions)
+{
+    std::vector<Voicing> voicings;
+    for (const auto& chord : kFormulas)
+        for (size_t b = 0; b < chord.intervals.size(); ++b)
+        {
+            if (inversions ? ! isInversionBass (chord, b) : b != 0)
+                continue;
+            const int bass = chord.intervals[b];
+            std::vector<int> close;
+            for (int i : chord.intervals)
+                close.push_back (48 + bass + (i - bass + 12) % 12);
+            std::sort (close.begin(), close.end());
+            std::vector<int> wide = close, open = close;
+            wide[0] -= 12;
+            open[0] -= 12;
+            for (size_t i = 1; i < open.size(); i += 2)
+                open[i] += 12;
+            for (auto* notes : { &close, &wide, &open })
+            {
+                std::string text;
+                for (int n : *notes)
+                    text += noteName (n) + std::to_string (n / 12 - 1) + " ";
+                voicings.push_back ({ inversions ? "3rd, 5th, 6th or 7th in the bass" : "root in the bass", text, namesFor (chord, bass) });
+            }
+        }
+    return voicings;
 }
 
 struct Score { int first = 0, listed = 0, total = 0; };
@@ -435,6 +634,12 @@ int main()
         const Score s = evaluate (title, *voicings);
         passed = passed && s.first >= kRequiredFirst * s.total;
     }
+    const Score published = evaluate ("PUBLISHED VOICINGS", kPublished);
+    passed = passed && published.first == published.total;
+    const Score rootPosition = evaluate ("TEXTBOOK CHORDS, ROOT POSITION", textbookVoicings (false));
+    passed = passed && rootPosition.first == rootPosition.total;
+    const Score inverted = evaluate ("TEXTBOOK CHORDS, INVERSIONS", textbookVoicings (true));
+    passed = passed && inverted.first >= 0.92 * inverted.total && inverted.listed >= 0.98 * inverted.total;
     const Score rootless = evaluate ("ROOTLESS (listed as alternatives)", kRootless);
     passed = passed && rootless.listed == rootless.total;
     std::cout << (passed ? "BENCHMARK PASSED" : "BENCHMARK FAILED") << "\n";
