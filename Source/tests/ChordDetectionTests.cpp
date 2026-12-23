@@ -421,6 +421,13 @@ std::vector<TestCase> getColorChordTests()
         makeTest("Cdim/Eb",        {"Eb3", "Gb3", "C4"}, "Cdim/E♭"),
         makeTest("Am7 (A bass)",   {"A2", "C3", "E3", "G3"}, "Am7"),
         makeTest("C6 (C bass)",    {"C3", "E3", "G3", "A3"}, "C6"),
+        // Rootless dominants, only when no sounding root gives a usable name
+        makeTest("Rootless G13 (B)",  {"B2", "E3", "F3", "A3"}, "G13 (rootless)"),
+        makeTest("Rootless C13 shell", {"Bb3", "E4", "A4"}, "C13 (rootless)"),
+        makeTest("Rootless C9 shell",  {"E3", "Bb3", "D4"}, "C9 (rootless)"),
+        makeTest("F#m7b5/C",       {"C3", "E3", "F#3", "A3"}, "F♯m7♭5/C"),
+        makeTest("Cm7b5",          {"C4", "Eb4", "Gb4", "Bb4"}, "Cm7♭5"),
+        makeTest("F#/C",           {"C3", "F#3", "A#3", "C#4"}, "F♯/C"),
     };
 }
 
@@ -437,7 +444,6 @@ bool runAlternativeTests()
         { "Rootless Dm9 (A)", {53, 57, 60, 64}, "Dm9 (rootless)" },
         { "Rootless Dm9 (B)", {48, 52, 53, 57}, "Dm9 (rootless)" },
         { "Rootless G13 (A)", {53, 57, 59, 64}, "G13 (rootless)" },
-        { "Rootless G13 (B)", {47, 52, 53, 57}, "G13 (rootless)" },
         { "Rootless G7b9",    {47, 50, 53, 56}, "G7♭9 (rootless)" },
         { "C6 = Am7/C",       {48, 52, 55, 57}, "Am7/C" },
         { "Plain C",          {48, 52, 55},     nullptr },

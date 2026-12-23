@@ -6,6 +6,7 @@
 #include "ChordSpeller.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cmath>
 
 namespace ChordDetection {
@@ -90,6 +91,7 @@ struct Reading
     ChordSpeller::Spelling spelling;
     float cost = 0.0f;
     bool foreignBass = false;   // spelling describes the notes above the bass only
+    bool rootless = false;
 };
 
 constexpr float  kAlternativeCostRange    = 2.5f;
@@ -97,7 +99,7 @@ constexpr float  kMaxAlternativeSpelling  = 1.5f;
 constexpr size_t kMaxInvertedAlternatives = 2;
 constexpr float  kMaxRootlessCost         = 1.9f;
 constexpr size_t kMaxRootlessAlternatives = 3;
-constexpr size_t kMinRootlessNotes        = 4;
+constexpr float  kRootlessCost            = 3.0f;  // a missing root wins only when every sounding root reads badly
 
 std::string rootNameOf (const Reading& r)
 {
@@ -132,13 +134,14 @@ std::string slashBassName (const Reading& r, int bassPc)
  * 7th in the bass (F-A-C-E = Dm9, B-E-F-A = G13). Tritone substitutes share
  * their guide tones, so more than one name can fit.
  */
-std::vector<std::string> rootlessNames (ChordSpeller::IntervalMask pcMask, int bassPc)
+std::vector<Reading> rootlessReadings (ChordSpeller::IntervalMask pcMask, int bassPc)
 {
     std::vector<Reading> found;
     for (int bassInterval : { 4, 3, 10, 11, 9 })
     {
         Reading r;
         r.root = NoteUtils::intervalBetween (bassInterval, bassPc);
+        r.rootless = true;
         if ((pcMask >> r.root) & 1u)
             continue;
         r.spelling = ChordSpeller::spell (ChordSpeller::relativeMask (pcMask, r.root));
@@ -149,18 +152,22 @@ std::vector<std::string> rootlessNames (ChordSpeller::IntervalMask pcMask, int b
         const bool sixNine = sp.seventh == ChordSpeller::Seventh::Sixth && ! sp.degree[2].empty();
         const bool seventh = (sp.seventh == ChordSpeller::Seventh::Major || sp.seventh == ChordSpeller::Seventh::Minor)
                           && bassInterval != 9;
-        if (hasThird && (sixNine || seventh) && (dominant || plainFifth) && sp.cost < kMaxRootlessCost)
+        const bool enoughNotes = dominant || std::bitset<12> (pcMask).count() >= 4;
+        r.cost = sp.cost + kRootlessCost;
+        if (enoughNotes && hasThird && (sixNine || seventh) && (dominant || plainFifth) && sp.cost < kMaxRootlessCost)
             found.push_back (std::move (r));
     }
     std::stable_sort (found.begin(), found.end(), [] (const Reading& a, const Reading& b) {
         return a.spelling.cost < b.spelling.cost - 1.0e-4f;
     });
+    if (found.size() > kMaxRootlessAlternatives)
+        found.resize (kMaxRootlessAlternatives);
+    return found;
+}
 
-    std::vector<std::string> names;
-    for (const Reading& r : found)
-        if (names.size() < kMaxRootlessAlternatives)
-            names.push_back (rootNameOf (r) + r.spelling.symbol + " (rootless)");
-    return names;
+std::string rootlessName (const Reading& r)
+{
+    return rootNameOf (r) + r.spelling.symbol + " (rootless)";
 }
 
 } // namespace
@@ -257,7 +264,8 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
             r.foreignBass = true;
             r.spelling = ChordSpeller::spell (ChordSpeller::relativeMask (upperMask, root));
             const bool sharpNineInBass = (bassToRoot == 3 || bassToRoot == 4) && r.spelling.seventh == ChordSpeller::Seventh::Minor;
-            const bool plain = r.spelling.cost <= kMaxUpperChordCost || r.spelling.symbol == "dim7";
+            const bool majorSeventhShell = r.spelling.seventh == ChordSpeller::Seventh::Major && r.spelling.fifth == ChordSpeller::Fifth::None;
+            const bool plain = (r.spelling.cost <= kMaxUpperChordCost && ! majorSeventhShell) || r.spelling.symbol == "dim7";
             if (! plain || sharpNineInBass)
                 continue;
             r.cost = r.spelling.cost + kForeignBassCost - (root == upperRoot ? kUpperRootBonus : 0.0f);
@@ -274,6 +282,16 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
         if (a.spelling.symbol.size() != b.spelling.symbol.size()) return a.spelling.symbol.size() < b.spelling.symbol.size();
         return NoteUtils::intervalBetween (bassPc, a.root) < NoteUtils::intervalBetween (bassPc, b.root);
     });
+
+    std::vector<Reading> rootless = rootlessReadings (pcMask, bassPc);
+    const auto dominant = std::find_if (rootless.begin(), rootless.end(), [] (const Reading& r) {
+        return r.spelling.third == ChordSpeller::Third::Major && r.spelling.seventh == ChordSpeller::Seventh::Minor;
+    });
+    if (dominant != rootless.end() && dominant->cost < readings.front().cost + 1.0e-4f)
+    {
+        readings.insert (readings.begin(), std::move (*dominant));
+        rootless.erase (dominant);
+    }
 
     const Reading& best = readings.front();
     const float runnerUpCost = readings.size() > 1 ? readings[1].cost : best.cost + 10.0f;
@@ -294,7 +312,7 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
     for (int i = 0; i < kPitchClassCount; ++i)
     {
         const auto idx = static_cast<size_t> (i);
-        if (sp.degree[idx].empty())
+        if (sp.degree[idx].empty() || (best.rootless && i == 0))
             continue;
         candidate->intervals.push_back (i);
         candidate->degrees.push_back (sp.degree[idx]);
@@ -310,6 +328,10 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
     if (best.root == bassPc)
     {
         candidate->position = "Root Position";
+    }
+    else if (best.rootless)
+    {
+        candidate->position = "Rootless";
     }
     else
     {
@@ -336,7 +358,7 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
                 break;
         }
     }
-    candidate->chordName = candidate->rootName + sp.symbol + slash;
+    candidate->chordName = best.rootless ? rootlessName (best) : candidate->rootName + sp.symbol + slash;
 
     for (size_t i = 1; i < readings.size() && candidate->alternatives.size() < kMaxInvertedAlternatives; ++i)
     {
@@ -350,9 +372,8 @@ std::shared_ptr<ChordCandidate> ChordDetector::detectChord (const std::vector<in
             name += "/" + slashBassName (r, bassPc);
         candidate->alternatives.push_back (std::move (name));
     }
-    if (uniquePitchClasses.size() >= kMinRootlessNotes)
-        for (auto& name : rootlessNames (pcMask, bassPc))
-            candidate->alternatives.push_back (std::move (name));
+    for (const Reading& r : rootless)
+        candidate->alternatives.push_back (rootlessName (r));
 
     // Confidence: how textbook the reading is, and how clearly it beats the
     // next-best root.

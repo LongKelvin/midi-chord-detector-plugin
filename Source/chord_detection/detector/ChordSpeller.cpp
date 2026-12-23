@@ -25,7 +25,7 @@ namespace Cost {
     constexpr float omittedFifth     = 0.3f;
     constexpr float diminishedFifth  = 0.4f;   // ♭5 under a minor 3rd (dim family)
     constexpr float alteredFifth     = 1.5f;   // ♭5 under a major 3rd
-    constexpr float susFlatFifth     = 2.5f;   // ♭5 under a sus 2/4: almost never the right reading
+    constexpr float susFlatFifth     = 3.5f;   // ♭5 under a sus 2/4: almost never the right reading
     constexpr float augmentedFifth   = 0.8f;   // ♯5 under a major 3rd
     constexpr float susSharpFifth    = 3.5f;
     constexpr float minorSharpFifth  = 3.5f;   // m♯5 is almost always a major-triad inversion
